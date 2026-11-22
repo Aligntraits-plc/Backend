@@ -27,6 +27,10 @@ const PRICES: Record<PaymentPlan, number> = {
   SCHOOL_PARTNER: 0,
 };
 
+// What one student pays on the Local plan, in naira. The school portal shows
+// the seat saving against this, so the saving always matches the real price.
+export const INDIVIDUAL_MONTHLY_NAIRA = PRICES.LOCAL_MONTHLY / 100;
+
 // actual aligntrait test paystack plan codes (NGN only)
 const PAYSTACK_PLAN_CODES: Record<PaymentPlan, string> = {
   BASIC_ONETIME: '', // Not needed for one-time payments

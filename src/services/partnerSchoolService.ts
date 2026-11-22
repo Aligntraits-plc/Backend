@@ -15,6 +15,7 @@ import { displayName, fail, ok } from './communityRules';
 import { applySchoolSeat, generateCode } from './schoolCodeService';
 import { inviteBudgetLeft, noteInviteEmail, sendNotice, siteUrl } from './rolesMail';
 import { studentInsights, topByTier, TIER_LABELS } from './studentInsights';
+import { INDIVIDUAL_MONTHLY_NAIRA } from './monthlyPaymentService';
 
 type AnyUser = { id: string; role: string; email: string; firstname: string; lastname: string };
 
@@ -639,6 +640,7 @@ export async function portalCodesService(user: AnyUser) {
   ]);
   return ok({
     seatPrice: SEAT_PRICE,
+    individualPrice: INDIVIDUAL_MONTHLY_NAIRA,
     seatDays: SEAT_DAYS,
     seats: seats.seats,
     seatsUsed: seats.used,

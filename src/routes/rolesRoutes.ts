@@ -42,6 +42,14 @@ import {
   setMySchoolService,
 } from '../services/partnerSchoolService';
 import {
+  checkSurveyEmailService,
+  endSurveySessionService,
+  listSurveySessionsService,
+  readSurveySessionService,
+  startSurveySessionService,
+  submitSurveyService,
+} from '../services/surveySessionService';
+import {
   adminListAmbassadorsService,
   adminMakeAmbassadorService,
   adminSetAmbassadorActiveService,
@@ -133,10 +141,18 @@ portal.put('/students/:id/review', handle((req) => portalReviewService(me(req), 
 portal.get('/invites', handle((req) => portalInvitesService(me(req))));
 portal.post('/invites', handle((req) => portalInviteStudentsService(me(req), req.body?.emails)));
 portal.post('/assisted', handle((req) => portalAssistedStudentService(me(req), req.body || {})));
+portal.get('/survey-sessions', handle((req) => listSurveySessionsService(me(req))));
+portal.post('/survey-sessions', handle((req) => startSurveySessionService(me(req), req.body || {})));
+portal.post('/survey-sessions/:id/end', handle((req) => endSurveySessionService(me(req), req.params.id)));
 portal.get('/codes', handle((req) => portalCodesService(me(req))));
 portal.post('/checkout', handle((req) => portalCheckoutService(me(req), req.body?.seats)));
 portal.post('/verify-payment', handle((req) => portalVerifyPaymentService(me(req), req.body?.reference)));
 router.use('/school-portal', portal);
+
+/* Survey link: runs the career survey on any device, no sign in (see surveySessionService) */
+router.get('/survey-sessions/:token', handle((req) => readSurveySessionService(req.params.token)));
+router.post('/survey-sessions/:token/check', handle((req) => checkSurveyEmailService(req.params.token, req.body || {})));
+router.post('/survey-sessions/:token/submit', handle((req) => submitSurveyService(req.params.token, req.body || {})));
 
 /* Ambassadors */
 router.get('/ambassadors/me', loginRequired, handle((req) => myAmbassadorService(me(req))));

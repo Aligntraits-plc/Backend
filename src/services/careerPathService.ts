@@ -1594,7 +1594,17 @@ async function getRecommendedCoursesService(
 //   }
 // }
 
+/** Saves survey answers for an account that already exists, without the generic
+    welcome email. Used by school survey sessions, which send their own invitation. */
+async function saveSurveyAnswersForUser(
+  userId: string,
+  answers: { question: string; answer: string }[]
+): Promise<WetrocloudResponse> {
+  return calculateCareerPathFromMappingServer(userId, answers, careerPathMappingServer);
+}
+
 export {
+  saveSurveyAnswersForUser,
   submitAnswersService,
   submitAnswersServiceServer,
   getCareerPathService,

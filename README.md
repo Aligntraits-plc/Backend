@@ -1,22 +1,36 @@
-# Backend hotfix, 21 November 2026
+# Backend update, 22 November 2026 (deploy this first)
 
-Why the backend crashed: the 18 November package update moved the Supabase library to a version that only runs on Node 22. Railway builds the backend on Node 18, so the server stopped at start up with "native WebSocket not found". The app no longer uses Supabase, but old keep-alive code still connected to it at start up.
+This replaces backend-update-2026-11-21.zip. It includes yesterday's seat price change plus the survey links. It builds on the 21 November hotfix, which is already live.
 
-What this fixes: the unused Supabase code and package are removed. Everything from the 18 November update stays (sign in lock, "Incorrect email or password", package updates).
+## What it does
 
-## Files in this zip (backend only)
+Survey links
+- A counsellor starts a survey link from the portal: open for 30 minutes to 4 hours (1 hour by default), for a set number of students (up to 200).
+- Anyone with the link can take the career survey on any device without signing in. They enter their name and email, answer the questions, and their account is made when they press Finish.
+- After they finish, they get an email: "Your AlignTraits career results are ready", with a button to set up their account. The link in that email works for 7 days.
+- Links close on their own, stop at the number of students set, and can be ended early. Students already answering get 20 more minutes to finish.
+- An email that already has an AlignTraits account is turned away, so nobody can overwrite another student's results.
+- Students are added to the school's list (shown as "Survey link") and use a seat if the school has seats left.
+- New table survey_sessions, created automatically the first time it is needed. No other database changes.
 
-- package.json (Supabase package removed)
-- package-lock.json (Supabase package removed)
-- src/lib/preventDisabledServices.ts (Supabase connection and twice weekly ping removed; the 14 minute self ping stays)
+Seats (from yesterday)
+- The seat data also sends the individual Local plan price (₦3,700) for the saving breakdown.
+
+## Files in this zip
+
+- src/routes/rolesRoutes.ts
+- src/services/surveySessionService.ts (new)
+- src/services/careerPathService.ts
+- src/services/monthlyPaymentService.ts
+- src/services/partnerSchoolService.ts
 
 ## How to deploy
 
-1. Copy these files over the same paths in the backend repository, keeping the folders.
+1. Copy the files over the same paths in the backend repository, keeping the folders.
 2. Commit and push. Railway rebuilds the backend.
 3. Check https://api.aligntraits.com/api/v1/ shows the AlignTraits API welcome message.
-4. Optional, after it is up: delete SUPABASE_URL and SUPABASE_KEY from the Railway variables. Nothing reads them now.
+4. Then deploy the frontend zip.
 
-No frontend changes are needed.
+Make sure WEBSITE_URL on Railway is https://aligntraits.com. The survey links and the email button are built from it.
 
-Tested on Node 18.20.8 against a test database: the server starts, the API answers, a wrong password gets "Incorrect email or password", a correct password signs in, and the course list loads.
+Tested on Node 18.20.8, matching the Dockerfile.
