@@ -307,7 +307,8 @@ export async function acceptInviteService(token: unknown, body: Record<string, u
       await db.partnerSchoolStaff.create({ data: { schoolId: row.partnerSchoolId, userId: user.id } });
       await joinSchoolChannel(user.id, row.partnerSchoolId); // also makes the channel if it is missing
     }
-    return ok({ role: row.role, email: user.email, login: '/admin/login' }, 'Your account is ready. Sign in to continue.');
+    // Counsellors have their own sign in page; other staff use the admin one.
+    return ok({ role: row.role, email: user.email, login: row.role === 'COUNSELLOR' ? '/school-portal/login' : '/admin/login' }, 'Your account is ready. Sign in to continue.');
   } catch (error) {
     // Give the link back if the account could not be made.
     await db.roleInvite.update({ where: { id: row.id }, data: { acceptedAt: null } }).catch(() => undefined);

@@ -168,16 +168,20 @@ export const sendResetPasswordEmail = async ({
   name,
   email,
   token,
+  next,
 }: {
   name: string;
   email: string;
   token: string;
+  /** Where to send the person after the new password is saved (staff: their own sign in page). */
+  next?: '/admin/login' | '/school-portal/login';
 }) => {
   try {
     const url = new URL('/reset-password', process.env.WEBSITE_URL);
 
     url.searchParams.append('email', email);
     url.searchParams.append('token', token ?? '');
+    if (next) url.searchParams.append('next', next);
 
     return await sendMail({
       recipients: [email],

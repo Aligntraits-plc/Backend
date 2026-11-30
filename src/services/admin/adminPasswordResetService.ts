@@ -33,6 +33,7 @@ const requestAdminResetService = async (
     name: user.firstname || 'Admin',
     email,
     token: otp,
+    next: user.role === 'COUNSELLOR' ? '/school-portal/login' : '/admin/login',
   });
 
   if (!emailRes.ok) {

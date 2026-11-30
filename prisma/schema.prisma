@@ -810,6 +810,7 @@ model PartnerSchool {
   state        String?
   contactEmail String?
   active       Boolean                @default(true)
+  archivedAt   DateTime? // archived by an admin: hidden, code stopped, counsellors removed
   createdById  String?
   createdAt    DateTime               @default(now())
   staff        PartnerSchoolStaff[]

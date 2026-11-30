@@ -1,3 +1,4 @@
+import { checkOlevel, checkUtme, optionsOf, utmeCutOff } from './admission/admissionRules';
 import { PrismaClient, Prisma } from '@prisma/client';
 import dotenv from 'dotenv';
 import Wetrocloud from 'wetro-sdk';
@@ -74,10 +75,10 @@ interface CategorizePayload {
 }
 
 function extractCriteria(course: Course): {
-  utme: { examType: string; subjects: string[]; grades: string[] }[];
+  utme: { examType: string; subjects: string[]; grades: string[]; jambCutOffMark?: number | null }[];
   olevel: { examType: string; subjects: string[]; grades: string[] }[];
 } {
-  const utme: { examType: string; subjects: string[]; grades: string[] }[] = [];
+  const utme: { examType: string; subjects: string[]; grades: string[]; jambCutOffMark?: number | null }[] = [];
   const olevel: { examType: string; subjects: string[]; grades: string[] }[] =
     [];
 
@@ -103,7 +104,7 @@ function extractCriteria(course: Course): {
     }
 
     if (['UTME', 'JAMB'].includes(examType.toUpperCase())) {
-      utme.push({ examType, subjects, grades });
+      utme.push({ examType, subjects, grades, jambCutOffMark: course.jambCutOffMark });
     } else if (['WAEC', 'NECO', 'GCE'].includes(examType.toUpperCase())) {
       olevel.push({ examType, subjects, grades });
     }
@@ -114,7 +115,7 @@ function extractCriteria(course: Course): {
 
 // Note: matchExamEligibility is included for reference; Wetrocloud's prompt emulates its logic
 function matchExamEligibility(
-  required: { examType: string; subjects: string[]; grades: string[] },
+  required: { examType: string; subjects: string[]; grades: string[]; jambCutOffMark?: number | null },
   studentExam: ExamInput
 ): { eligible: boolean; details: string } {
   if (required.examType.toUpperCase() !== studentExam.examType.toUpperCase()) {
@@ -123,72 +124,15 @@ function matchExamEligibility(
       details: `Exam type mismatch: expected ${required.examType}, got ${studentExam.examType}`,
     };
   }
-
-  const validGrades = ['A1', 'B2', 'B3', 'C4', 'C5', 'C6'];
-  const isUtme = ['UTME', 'JAMB'].includes(required.examType.toUpperCase());
-  const matchedSubjects: string[] = [];
-  let details = '';
-
-  if (
-    required.subjects.length !== studentExam.subjects.length ||
-    required.subjects.length !== studentExam.grades.length ||
-    studentExam.subjects.length !== studentExam.grades.length
-  ) {
-    return {
-      eligible: false,
-      details: `Subject/grade count mismatch: expected ${required.subjects.length}, got subjects: ${studentExam.subjects.length}, grades: ${studentExam.grades.length}`,
-    };
+  // Shared rules: JAMB cut-off = sum of subject scores; options such as "Physics/Biology" count.
+  const requirements = required.subjects.map(optionsOf).filter((o) => o.length > 0);
+  if (['UTME', 'JAMB'].includes(required.examType.toUpperCase())) {
+    const { cutOff } = utmeCutOff(required.grades.map(String), required.jambCutOffMark ?? null);
+    const r = checkUtme({ examType: required.examType, requirements, grades: required.grades.map(String), cutOff }, studentExam);
+    return { eligible: r.eligible, details: r.details };
   }
-
-  const studentSubjectGradeMap = new Map<string, string>();
-  for (let i = 0; i < studentExam.subjects.length; i++) {
-    const subject = studentExam.subjects[i].toLowerCase();
-    if (studentSubjectGradeMap.has(subject)) {
-      details += `Duplicate student subject: ${studentExam.subjects[i]}. `;
-      return { eligible: false, details };
-    }
-    studentSubjectGradeMap.set(subject, studentExam.grades[i]);
-  }
-
-  for (let i = 0; i < required.subjects.length; i++) {
-    const reqSubject = required.subjects[i].toLowerCase();
-    const reqGrade = required.grades[i];
-
-    if (!studentSubjectGradeMap.has(reqSubject)) {
-      details += `Missing required subject: ${required.subjects[i]}. `;
-      continue;
-    }
-
-    const studentGrade = studentSubjectGradeMap.get(reqSubject)!;
-
-    if (isUtme) {
-      const studentScore = parseFloat(studentGrade);
-      const requiredScore = parseFloat(reqGrade);
-      if (isNaN(studentScore) || studentScore < requiredScore) {
-        details += `Insufficient score for ${reqSubject}: got ${studentGrade}, required ${reqGrade}. `;
-        continue;
-      }
-    } else {
-      if (
-        !validGrades.includes(studentGrade) ||
-        validGrades.indexOf(studentGrade) > validGrades.indexOf(reqGrade)
-      ) {
-        details += `Insufficient grade for ${reqSubject}: got ${studentGrade}, required ${reqGrade} or better. `;
-        continue;
-      }
-    }
-
-    matchedSubjects.push(reqSubject);
-  }
-
-  const eligible = matchedSubjects.length === required.subjects.length;
-  if (eligible) {
-    details = `All requirements matched for ${required.examType}: ${matchedSubjects.join(', ')}.`;
-  } else {
-    details = `Matched ${matchedSubjects.length}/${required.subjects.length} requirements for ${required.examType}. ${details}`;
-  }
-
-  return { eligible, details };
+  const r = checkOlevel({ examType: required.examType, requirements, grades: required.grades.map((g) => String(g).toUpperCase()) }, studentExam);
+  return { eligible: r.eligible, details: r.details };
 }
 
 // Retry Wetrocloud API calls on transient errors

@@ -38,6 +38,18 @@ const STATEMENTS = [
     CONSTRAINT "partner_schools_pkey" PRIMARY KEY ("id")
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "partner_schools_name_key" ON "partner_schools"("name")`,
+  `ALTER TABLE "partner_schools" ADD COLUMN IF NOT EXISTS "archivedAt" TIMESTAMP(3)`,
+  // Who archived or deleted a partner school, and when (times in milliseconds).
+  `CREATE TABLE IF NOT EXISTS "partner_school_removals" (
+    "id" TEXT NOT NULL,
+    "schoolId" TEXT NOT NULL,
+    "schoolName" TEXT NOT NULL,
+    "action" TEXT NOT NULL,
+    "byId" TEXT NOT NULL,
+    "counsellorsRemoved" INTEGER NOT NULL DEFAULT 0,
+    "at" BIGINT NOT NULL,
+    CONSTRAINT "partner_school_removals_pkey" PRIMARY KEY ("id")
+  )`,
 
   `CREATE TABLE IF NOT EXISTS "partner_school_staff" (
     "id" TEXT NOT NULL,

@@ -22,6 +22,8 @@ import {
   adminCreateSchoolService,
   adminListSchoolsService,
   adminUpdateSchoolService,
+  adminArchiveSchoolService,
+  adminDeleteSchoolService,
   leaveMySchoolService,
   listSchoolsForPickerService,
   mySchoolService,
@@ -90,6 +92,7 @@ import {
 
   Partner schools (admins)
     GET|POST /partner-schools/admin, PATCH /partner-schools/admin/:id
+    POST /partner-schools/admin/:id/archive, POST /partner-schools/admin/:id/delete   admins, body { confirm: school name }
   Students and their school
     GET  /partner-schools/options?q=      signed in: the picker
     GET|PUT|DELETE /me/school, POST /me/school/notice-seen, POST /me/school/not-listed
@@ -119,6 +122,8 @@ router.post('/invites/:token/accept', handle((req) => acceptInviteService(req.pa
 router.get('/partner-schools/admin', adminLoginRequired, handle(() => adminListSchoolsService()));
 router.post('/partner-schools/admin', adminLoginRequired, handle((req) => adminCreateSchoolService(me(req), req.body || {})));
 router.patch('/partner-schools/admin/:id', adminLoginRequired, handle((req) => adminUpdateSchoolService(req.params.id, req.body || {})));
+router.post('/partner-schools/admin/:id/archive', adminLoginRequired, handle((req) => adminArchiveSchoolService(me(req), req.params.id, req.body || {})));
+router.post('/partner-schools/admin/:id/delete', adminLoginRequired, handle((req) => adminDeleteSchoolService(me(req), req.params.id, req.body || {})));
 
 /* Students: my school */
 router.get('/partner-schools/options', loginRequired, handle((req) => listSchoolsForPickerService(req.query.q)));

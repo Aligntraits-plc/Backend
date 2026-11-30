@@ -1,3 +1,4 @@
+import { checkOlevel, checkUtme, optionsOf, parseList, utmeCutOff } from '../admission/admissionRules';
 import { PrismaClient, Prisma } from '@prisma/client';
 import { getUserByEmail } from '../../models/userModel';
 
@@ -857,16 +858,10 @@ function extractCriteria(course: any) {
 
     let subjects: string[] = [];
     let grades: string[] = [];
-    try {
-      subjects = JSON.parse(subjectsRaw);
-      grades = JSON.parse(gradesRaw);
-    } catch (e) {
-      console.error(
-        `Failed to parse ExamType${i} subjects/grades for course ${course.id}:`,
-        { subjectsRaw, gradesRaw }
-      );
-      continue;
-    }
+    // JSON lists or plain "a, b, c" text both work.
+    subjects = parseList(subjectsRaw);
+    grades = parseList(gradesRaw);
+    if (subjects.length === 0) continue;
 
     if (['UTME', 'JAMB'].includes(examType.toUpperCase())) {
       utme.push({
@@ -883,13 +878,14 @@ function extractCriteria(course: any) {
   return { utme, olevel };
 }
 
-// working well After adding jambCutOffMark
+// JAMB cut-off is the sum of the subject scores; subjects and O'level grades are checked
+// by the shared rules in ../admission/admissionRules (options such as "Physics/Biology" count).
 function matchExamEligibility(
   required: {
     examType: string;
     subjects: string[];
     grades: string[];
-    jambCutOffMark?: number;
+    jambCutOffMark?: number | null;
   },
   studentExam: { examType: string; subjects: string[]; grades: string[] }
 ): { eligible: boolean; details: string } {
@@ -899,111 +895,14 @@ function matchExamEligibility(
       details: `Exam type mismatch: expected ${required.examType}, got ${studentExam.examType}`,
     };
   }
-
-  const validGrades = ['A1', 'B2', 'B3', 'C4', 'C5', 'C6'];
-  const isUtme = ['UTME', 'JAMB'].includes(required.examType.toUpperCase());
-  let details = '';
-
-  // For JAMB/UTME, compare aggregate score with jambCutOffMark
-  if (isUtme && required.jambCutOffMark !== undefined) {
-    // Check if grades are numeric (JAMB scores)
-    const allNumeric = studentExam.grades.every(
-      (grade) => !isNaN(parseFloat(grade))
-    );
-    let studentAggregate: number;
-    if (allNumeric) {
-      // Sum numeric scores directly
-      studentAggregate = studentExam.grades.reduce(
-        (sum, grade) => sum + parseFloat(grade),
-        0
-      );
-    } else {
-      // Use grade points for letter grades
-      const gradePoints: { [key: string]: number } = {
-        A1: 7,
-        B2: 6,
-        B3: 5,
-        C4: 4,
-        C5: 3,
-        C6: 2,
-      };
-      studentAggregate = studentExam.grades.reduce(
-        (sum, grade) => sum + (gradePoints[grade] || 0),
-        0
-      );
-    }
-    // Compare with jambCutOffMark
-    if (studentAggregate < required.jambCutOffMark) {
-      return {
-        eligible: false,
-        details: `Insufficient JAMB aggregate: got ${studentAggregate}, required ${required.jambCutOffMark} or higher`,
-      };
-    } else {
-      return {
-        eligible: true,
-        details: `JAMB aggregate met: got ${studentAggregate}, required ${required.jambCutOffMark} or higher`,
-      };
-    }
+  const requirements = required.subjects.map(optionsOf).filter((o) => o.length > 0);
+  if (['UTME', 'JAMB'].includes(required.examType.toUpperCase())) {
+    const { cutOff } = utmeCutOff(required.grades.map(String), required.jambCutOffMark ?? null);
+    const r = checkUtme({ examType: required.examType, requirements, grades: required.grades.map(String), cutOff }, studentExam);
+    return { eligible: r.eligible, details: r.details };
   }
-
-  const matchedSubjects: string[] = [];
-
-  // Check if lengths match for non-JAMB/UTME
-  if (
-    required.subjects.length !== studentExam.subjects.length ||
-    required.subjects.length !== studentExam.grades.length ||
-    studentExam.subjects.length !== studentExam.grades.length
-  ) {
-    return {
-      eligible: false,
-      details: `Subject/grade count mismatch: expected ${required.subjects.length}, got subjects: ${studentExam.subjects.length}, grades: ${studentExam.grades.length}`,
-    };
-  }
-
-  // Create a map of student subjects to grades for lookup
-  const studentSubjectGradeMap = new Map<string, string>();
-  for (let i = 0; i < studentExam.subjects.length; i++) {
-    const subject = studentExam.subjects[i].toLowerCase();
-    if (studentSubjectGradeMap.has(subject)) {
-      details += `Duplicate student subject: ${studentExam.subjects[i]}. `;
-      return { eligible: false, details };
-    }
-    studentSubjectGradeMap.set(subject, studentExam.grades[i]);
-  }
-
-  // Check if all required subjects are present and validate grades for non-JAMB/UTME
-  for (let i = 0; i < required.subjects.length; i++) {
-    const reqSubject = required.subjects[i].toLowerCase();
-    const reqGrade = required.grades[i];
-
-    // Check if the required subject exists in student's submission
-    if (!studentSubjectGradeMap.has(reqSubject)) {
-      details += `Missing required subject: ${required.subjects[i]}. `;
-      continue;
-    }
-
-    // Get the student's grade for the subject
-    const studentGrade = studentSubjectGradeMap.get(reqSubject)!;
-
-    if (
-      !validGrades.includes(studentGrade) ||
-      validGrades.indexOf(studentGrade) > validGrades.indexOf(reqGrade)
-    ) {
-      details += `Insufficient grade for ${reqSubject}: got ${studentGrade}, required ${reqGrade} or better. `;
-      continue;
-    }
-
-    matchedSubjects.push(reqSubject);
-  }
-
-  const eligible = matchedSubjects.length === required.subjects.length;
-  if (eligible) {
-    details = `All requirements matched for ${required.examType}: ${matchedSubjects.join(', ')}.`;
-  } else {
-    details = `Matched ${matchedSubjects.length}/${required.subjects.length} requirements for ${required.examType}. ${details}`;
-  }
-
-  return { eligible, details };
+  const r = checkOlevel({ examType: required.examType, requirements, grades: required.grades.map((g) => String(g).toUpperCase()) }, studentExam);
+  return { eligible: r.eligible, details: r.details };
 }
 
 // working well After adding jambCutOffMark

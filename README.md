@@ -1,36 +1,28 @@
-# Backend update, 22 November 2026 (deploy this first)
+# Backend update, 30 November 2026 (quick fixes)
 
-This replaces backend-update-2026-11-21.zip. It includes yesterday's seat price change plus the survey links. It builds on the 21 November hotfix, which is already live.
+Copy these files into the backend repository over the existing ones, keeping the folders as they are, then push. Push the backend before the frontend.
 
-## What it does
+## What changes
+1. JAMB cut-off is the sum of the course's JAMB subject scores (50, 50, 50, 50 gives 200). The student's four JAMB subjects must match the course, including options such as "Physics/Biology". The old check passed everyone. New shared file: src/services/admission/admissionRules.ts.
+2. O'level checks accept students who list more subjects than the course needs, and understand options and common subject names (Maths, Use of English, CRS/IRS).
+3. Partner schools can be archived (keeps students, results and payments, stops the code, removes counsellor accounts so their emails can be invited again) or deleted (only when the school has no students and no payments). Both need the school's name typed to confirm and are logged in partner_school_removals.
+4. Counsellor invites and password resets now point to /school-portal/login.
 
-Survey links
-- A counsellor starts a survey link from the portal: open for 30 minutes to 4 hours (1 hour by default), for a set number of students (up to 200).
-- Anyone with the link can take the career survey on any device without signing in. They enter their name and email, answer the questions, and their account is made when they press Finish.
-- After they finish, they get an email: "Your AlignTraits career results are ready", with a button to set up their account. The link in that email works for 7 days.
-- Links close on their own, stop at the number of students set, and can be ended early. Students already answering get 20 more minutes to finish.
-- An email that already has an AlignTraits account is turned away, so nobody can overwrite another student's results.
-- Students are added to the school's list (shown as "Survey link") and use a seat if the school has seats left.
-- New table survey_sessions, created automatically the first time it is needed. No other database changes.
+## Database
+A new nullable column partner_schools.archivedAt and a new table partner_school_removals. Both are created automatically when the server starts. Nothing is deleted.
 
-Seats (from yesterday)
-- The seat data also sends the individual Local plan price (₦3,700) for the saving breakdown.
+## Settings
+Optional: UTME_NATIONAL_MINIMUM (default 150) is used only for a course with no JAMB scores on record.
 
-## Files in this zip
-
-- src/routes/rolesRoutes.ts
-- src/services/surveySessionService.ts (new)
-- src/services/careerPathService.ts
-- src/services/monthlyPaymentService.ts
-- src/services/partnerSchoolService.ts
-
-## How to deploy
-
-1. Copy the files over the same paths in the backend repository, keeping the folders.
-2. Commit and push. Railway rebuilds the backend.
-3. Check https://api.aligntraits.com/api/v1/ shows the AlignTraits API welcome message.
-4. Then deploy the frontend zip.
-
-Make sure WEBSITE_URL on Railway is https://aligntraits.com. The survey links and the email button are built from it.
-
-Tested on Node 18.20.8, matching the Dockerfile.
+## Files
+prisma/schema.prisma
+src/routes/rolesRoutes.ts
+src/services/admin/adminPasswordResetService.ts
+src/services/admission/admissionRules.ts (new)
+src/services/eligibility/serverEligibilityService.ts
+src/services/eligibilityServices.ts
+src/services/inviteService.ts
+src/services/mailServices.ts
+src/services/partnerSchoolService.ts
+src/services/rolesTables.ts
+src/services/studentInsights.ts

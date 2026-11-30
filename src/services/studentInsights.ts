@@ -8,6 +8,12 @@
   far their UTME score is from the course cut-off mark. No percentage is invented.
 */
 import { db } from '../config/db';
+import { courseCutOff } from './admission/admissionRules';
+
+/** The exam fields a course's requirements live in (ExamType1 to ExamType10). */
+export const EXAM_FIELDS_SELECT: Record<string, true> = Object.fromEntries(
+  Array.from({ length: 10 }, (_, k) => k + 1).flatMap((i) => [[`ExamType${i}`, true], [`ExamType${i}Subjects`, true], [`ExamType${i}SubGrades`, true]])
+);
 
 export type Tier = 'reach' | 'realistic' | 'safety';
 export const TIERS: Tier[] = ['reach', 'realistic', 'safety'];
@@ -100,7 +106,7 @@ export async function studentInsights(userId: string) {
     ? await db.course.findMany({
         where: { title: { in: Array.from(new Set(raw.map((r) => String(r.course)))) }, university: { name: { in: schoolNames } } },
         select: {
-          id: true, title: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true, jambCutOffMark: true,
+          id: true, title: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true, jambCutOffMark: true, ...EXAM_FIELDS_SELECT,
           university: { select: { name: true, schoolType: true, region: true, country: true } },
         },
       })
@@ -113,7 +119,8 @@ export async function studentInsights(userId: string) {
     if (!c || seen.has(c.id)) continue;
     seen.add(c.id);
     const eligible = r.eligibility?.status === 'Eligible';
-    const cutOff = c.jambCutOffMark && c.jambCutOffMark > 0 ? Math.round(c.jambCutOffMark) : null;
+    // Cut-off = sum of the course's JAMB subject scores (see admission/admissionRules).
+    const cutOff = courseCutOff(c as any);
     const placed = placeIn(null, eligible, score, cutOff);
     const sameCurrency = c.currency === c.acceptanceFeeCurrency;
     matches.push({

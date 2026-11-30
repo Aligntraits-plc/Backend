@@ -16,6 +16,7 @@ import { applySchoolSeat, generateCode } from './schoolCodeService';
 import { inviteBudgetLeft, noteInviteEmail, sendNotice, siteUrl } from './rolesMail';
 import { studentInsights, topByTier, TIER_LABELS } from './studentInsights';
 import { INDIVIDUAL_MONTHLY_NAIRA } from './monthlyPaymentService';
+import { isAdmin } from './roles';
 
 type AnyUser = { id: string; role: string; email: string; firstname: string; lastname: string };
 
@@ -81,8 +82,10 @@ export async function schoolIdOf(user: { id: string; role: string }): Promise<st
 
 async function presentSchool(s: { id: string; name: string; state: string | null; contactEmail: string | null; active: boolean; createdAt: Date }) {
   const now = new Date();
-  const [students, counsellors, codes] = await Promise.all([
+  const [students, everStudents, payments, counsellors, codes] = await Promise.all([
     db.partnerSchoolStudent.count({ where: { schoolId: s.id, removedAt: null } }),
+    db.partnerSchoolStudent.count({ where: { schoolId: s.id } }),
+    db.schoolSeatPurchase.count({ where: { schoolId: s.id, status: 'paid' } }),
     db.partnerSchoolStaff.findMany({ where: { schoolId: s.id }, include: { user: { select: { firstname: true, lastname: true, email: true } } } }),
     db.schoolCode.findMany({ where: { partnerSchoolId: s.id, active: true, expiresAt: { gt: now } }, select: { seats: true, used: true } }),
   ]);
@@ -97,13 +100,90 @@ async function presentSchool(s: { id: string; name: string; state: string | null
     counsellors: counsellors.map((c) => ({ id: c.userId, name: `${c.user.firstname} ${c.user.lastname}`.trim(), email: c.user.email })),
     seats: codes.reduce((a, c) => a + c.seats, 0),
     seatsUsed: codes.reduce((a, c) => a + c.used, 0),
+    payments,
+    // Delete is only for a school made by mistake: never had a student and never paid.
+    canDelete: everStudents === 0 && payments === 0,
   };
 }
 
 export async function adminListSchoolsService() {
   await ensureRolesTables();
-  const rows = await db.partnerSchool.findMany({ orderBy: { name: 'asc' }, take: 500 });
+  const rows = await db.partnerSchool.findMany({ where: { archivedAt: null }, orderBy: { name: 'asc' }, take: 500 });
   return ok(await Promise.all(rows.map(presentSchool)));
+}
+
+/* Removing a school.
+   Archive (the default) keeps students, results and payment records, stops the
+   school code and removes the counsellor accounts so their emails can be used
+   again. Delete is only for a school created by mistake: no students ever and no
+   payments. Both need the school's name typed to confirm, and both are logged. */
+
+const sameName = (a: unknown, b: string) => typeof a === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+async function logRemoval(schoolId: string, schoolName: string, action: 'archive' | 'delete', byId: string, counsellorsRemoved: number) {
+  await db.$executeRawUnsafe(
+    `INSERT INTO "partner_school_removals" ("id","schoolId","schoolName","action","byId","counsellorsRemoved","at") VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    crypto.randomUUID(), schoolId, schoolName, action, byId, counsellorsRemoved, Date.now()
+  ).catch((e) => console.error('[partner-school] could not log removal', e));
+}
+
+/** Removes the school's counsellor accounts and cancels open invites. Returns how many accounts went. */
+async function removeCounsellors(schoolId: string) {
+  const staff = await db.partnerSchoolStaff.findMany({ where: { schoolId }, select: { userId: true } });
+  for (const { userId } of staff) {
+    await leaveSchoolChannel(userId, schoolId).catch(() => undefined);
+    await db.partnerSchoolStaff.deleteMany({ where: { userId } });
+    try {
+      await db.user.delete({ where: { id: userId } });
+    } catch {
+      // Something still points at the account (for example messages it wrote). Free the email
+      // and switch the account off instead, so the person can be invited again.
+      await db.user.update({
+        where: { id: userId },
+        data: { email: `removed-${userId}@removed.aligntraits.invalid`, password: '', role: 'USER' as Roles },
+      }).catch((e) => console.error('[partner-school] could not switch off counsellor', userId, e));
+    }
+  }
+  await db.roleInvite.updateMany({ where: { partnerSchoolId: schoolId, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
+  return staff.length;
+}
+
+export async function adminArchiveSchoolService(admin: AnyUser, id: string, input: Record<string, unknown>) {
+  await ensureRolesTables();
+  if (!isAdmin(admin)) return fail(403, 'Only admins can archive a partner school.');
+  const row = await db.partnerSchool.findUnique({ where: { id } });
+  if (!row || row.archivedAt) return fail(404, 'Partner school not found.');
+  if (!sameName(input?.confirm, row.name)) return fail(400, `Type ${row.name} exactly to confirm.`);
+  await db.partnerSchool.update({ where: { id }, data: { active: false, archivedAt: new Date() } });
+  await db.schoolCode.updateMany({ where: { partnerSchoolId: id }, data: { active: false } });
+  const removed = await removeCounsellors(id);
+  await logRemoval(id, row.name, 'archive', admin.id, removed);
+  return ok({ id, counsellorsRemoved: removed }, `${row.name} archived`);
+}
+
+export async function adminDeleteSchoolService(admin: AnyUser, id: string, input: Record<string, unknown>) {
+  await ensureRolesTables();
+  if (!isAdmin(admin)) return fail(403, 'Only admins can delete a partner school.');
+  const row = await db.partnerSchool.findUnique({ where: { id } });
+  if (!row) return fail(404, 'Partner school not found.');
+  if (!sameName(input?.confirm, row.name)) return fail(400, `Type ${row.name} exactly to confirm.`);
+  const [students, payments] = await Promise.all([
+    db.partnerSchoolStudent.count({ where: { schoolId: id } }),
+    db.schoolSeatPurchase.count({ where: { schoolId: id, status: 'paid' } }),
+  ]);
+  if (students > 0 || payments > 0) {
+    const parts = [students ? `${students} ${students === 1 ? 'student' : 'students'}` : '', payments ? `${payments} ${payments === 1 ? 'payment' : 'payments'}` : ''].filter(Boolean);
+    return fail(409, `${row.name} has ${parts.join(' and ')}, so it can be archived but not deleted.`);
+  }
+  const removed = await removeCounsellors(id);
+  await db.roleInvite.deleteMany({ where: { partnerSchoolId: id } });
+  await db.partnerSchoolInvite.deleteMany({ where: { schoolId: id } });
+  await db.schoolCode.deleteMany({ where: { partnerSchoolId: id } });
+  await db.schoolSeatPurchase.deleteMany({ where: { schoolId: id } });
+  await db.communityChannel.deleteMany({ where: { partnerSchoolId: id } });
+  await db.partnerSchool.delete({ where: { id } });
+  await logRemoval(id, row.name, 'delete', admin.id, removed);
+  return ok({ id, counsellorsRemoved: removed }, `${row.name} deleted`);
 }
 
 export async function adminCreateSchoolService(admin: AnyUser, input: Record<string, unknown>) {
