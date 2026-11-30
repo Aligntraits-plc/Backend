@@ -1041,3 +1041,48 @@ export const addDirectDebitToSubscription = async (
     };
   }
 };
+
+/**
+ * A parent pays for their child's Local plan from the shared report link
+ * ("Unlock for <name>"). The payment belongs to the STUDENT's account (the webhook
+ * activates the student's plan from the transaction), while Paystack bills and sends
+ * the receipt to the parent's email. The student id comes from the signed report
+ * link on the server, never from the browser.
+ */
+export const initializeParentUnlock = async (studentId: string, parentEmail: string, returnUrl: string) => {
+  try {
+    const student = await db.user.findUnique({ where: { id: studentId }, select: { id: true, firstname: true, lastname: true } });
+    if (!student) return { ok: false, status: 404, message: 'This report is no longer available.' };
+    const paymentPlan: PaymentPlan = 'LOCAL_MONTHLY';
+    const amount = PRICES[paymentPlan];
+    const currency = 'NGN';
+    const reference = `sub_${student.id}_${paymentPlan}_${Date.now()}`;
+    await db.transaction.create({
+      data: { userId: student.id, paymentPlan, amount: amount / 100, currency, reference, schoolLocation: 'Nigeria', status: TransactionStatus.PENDING },
+    });
+    await retry(() => getOrCreateCustomer(parentEmail, 'Parent of', `${student.firstname} ${student.lastname}`.trim()), { retries: 3 });
+    const paystackResponse = await retry(
+      () =>
+        paystack.transaction.initialize({
+          email: parentEmail,
+          amount,
+          currency,
+          reference,
+          callback_url: returnUrl,
+          plan: PAYSTACK_PLAN_CODES[paymentPlan],
+          channels: ['card'],
+          metadata: { userId: student.id, paymentPlan, auto_renew: true, paidBy: 'parent', parentEmail },
+        } as any),
+      { retries: 3 }
+    );
+    return {
+      ok: true,
+      status: 200,
+      message: 'Payment started',
+      data: { authorization_url: paystackResponse.data.authorization_url, reference: paystackResponse.data.reference },
+    };
+  } catch (error: any) {
+    console.error('Error starting a parent unlock:', error);
+    return { ok: false, status: 500, message: 'We could not start the payment. Please try again.' };
+  }
+};

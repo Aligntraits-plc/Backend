@@ -3,6 +3,9 @@
   tier, your top matches, the applications you track, what is coming up, and
   a link to share a plain-words report with your parents.
 */
+import { parentCourseMatches } from './admission/courseMatchService';
+import { initializeParentUnlock } from './monthlyPaymentService';
+import { reportForUser } from './careerReport/careerReportService';
 import jwt from 'jsonwebtoken';
 import { db } from '../config/db';
 import { ensureRolesTables } from './rolesTables';
@@ -173,9 +176,10 @@ export async function parentLinkService(user: AnyUser) {
 
 /** Builds the report a parent sees, or a counsellor prints. */
 export async function buildReport(userId: string) {
-  const [user, link] = await Promise.all([
-    db.user.findUnique({ where: { id: userId }, select: { id: true, firstname: true, lastname: true, region: true } }),
+  const [user, link, personality] = await Promise.all([
+    db.user.findUnique({ where: { id: userId }, select: { id: true, firstname: true, lastname: true, region: true, payment_plan: true, payment_plan_expires_at: true } }),
     db.partnerSchoolStudent.findUnique({ where: { userId }, include: { school: { select: { name: true } } } }),
+    reportForUser(userId).catch(() => null),
   ]);
   if (!user) return null;
   const report = await studentReport(userId);
@@ -189,6 +193,10 @@ export async function buildReport(userId: string) {
     school: link && !link.removedAt ? { name: link.school.name, classLevel: link.classLevel } : null,
     review: link?.reportApprovedAt && !link.removedAt ? { approvedAt: link.reportApprovedAt, by: reviewedBy } : null,
     generatedAt: new Date(),
+    // The personality report from the new career survey (null if they only took the old one).
+    personality,
+    // Whether course matches are unlocked; the parent link offers "Unlock for <name>" when not.
+    subscribed: !!(user.payment_plan && user.payment_plan_expires_at && user.payment_plan_expires_at.getTime() > Date.now()),
     ...report,
   };
 }
@@ -205,4 +213,39 @@ export async function publicParentReportService(token: unknown) {
   } catch {
     return fail(404, 'This report link has expired. Ask for a new one.', { code: 'EXPIRED' });
   }
+}
+
+/** The student id inside a parent link, or null when the link is not valid or has expired. */
+function parentLinkUser(token: unknown): string | null {
+  if (typeof token !== 'string' || token.length > 800) return null;
+  try {
+    const payload = jwt.verify(token, secret()) as { sub?: string; purpose?: string };
+    return payload.purpose === 'parent_report' && payload.sub ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Course matches on the parent link, read only. Locked (counts only) until the student is subscribed. */
+export async function parentCoursesService(token: unknown, career: unknown) {
+  const userId = parentLinkUser(token);
+  if (!userId) return fail(404, 'This report link has expired. Ask for a new one.', { code: 'EXPIRED' });
+  return parentCourseMatches(userId, career);
+}
+
+/** "Unlock for <name>": starts a Paystack payment for the student's Local plan, billed to the parent. */
+export async function parentUnlockService(token: unknown, input: Record<string, unknown>) {
+  const userId = parentLinkUser(token);
+  if (!userId) return fail(404, 'This report link has expired. Ask for a new one.', { code: 'EXPIRED' });
+  const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase().slice(0, 200) : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(400, 'Enter your email address for the receipt.');
+  const u = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
+  if (u?.payment_plan && u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() > Date.now()) {
+    return fail(409, 'These course matches are already unlocked.', { code: 'ALREADY_UNLOCKED' });
+  }
+  // Come back to the same career's courses, so the parent sees them unlock.
+  const career = typeof input?.career === 'string' && /^[A-Za-z][A-Za-z /-]{0,39}$/.test(input.career) ? input.career : '';
+  const back = `${siteUrl()}/report/${encodeURIComponent(token as string)}?unlocked=1${career ? `&career=${encodeURIComponent(career)}` : ''}`;
+  const r = await initializeParentUnlock(userId, email, back);
+  return r.ok ? ok(r.data, r.message) : fail(r.status || 500, r.message);
 }

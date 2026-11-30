@@ -9,6 +9,8 @@
 */
 import { db } from '../config/db';
 import { courseCutOff } from './admission/admissionRules';
+import { chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf } from './admission/chance';
+import { schoolDataFor } from './admission/admissionDataService';
 
 /** The exam fields a course's requirements live in (ExamType1 to ExamType10). */
 export const EXAM_FIELDS_SELECT: Record<string, true> = Object.fromEntries(
@@ -19,8 +21,6 @@ export type Tier = 'reach' | 'realistic' | 'safety';
 export const TIERS: Tier[] = ['reach', 'realistic', 'safety'];
 export const TIER_LABELS: Record<Tier, string> = { reach: 'Reach', realistic: 'Realistic match', safety: 'Safety net' };
 
-const SAFETY_MARGIN = 20; // this many marks above the cut-off counts as a safety net
-const REACH_MARGIN = 20; // up to this many marks below the cut-off counts as a reach
 
 const parseList = (raw: unknown): string[] => {
   if (Array.isArray(raw)) return raw.map(String);
@@ -74,21 +74,17 @@ export type Match = {
   currency: string | null;
 };
 
-function placeIn(tier: Tier | null, eligible: boolean, score: number | null, cutOff: number | null) {
+/* Tiers come from the estimated chance (see admission/chance): Safety net 80% and above,
+   Realistic match 50% to 79%, Reach 10% to 49%, using the course's effective cut-off. */
+function placeIn(eligible: boolean, details: string, score: number | null, cutOff: number | null, effective: { cutOff: number; estimated: boolean } | null) {
   const margin = score !== null && cutOff ? score - cutOff : null;
-  if (eligible) {
-    if (margin === null) return { tier: 'realistic' as Tier, margin, reason: 'You meet the requirements for this course.' };
-    if (margin >= SAFETY_MARGIN) return { tier: 'safety' as Tier, margin, reason: `Your ${score} is ${margin} marks above the cut-off of ${cutOff}.` };
-    return {
-      tier: 'realistic' as Tier,
-      margin,
-      reason: margin === 0 ? `Your ${score} is right on the cut-off of ${cutOff}.` : `Your ${score} is ${margin} ${margin === 1 ? 'mark' : 'marks'} above the cut-off of ${cutOff}.`,
-    };
-  }
-  if (margin !== null && margin < 0 && margin >= -REACH_MARGIN) {
-    return { tier: 'reach' as Tier, margin, reason: `Your ${score} is ${-margin} ${margin === -1 ? 'mark' : 'marks'} below the cut-off of ${cutOff}.` };
-  }
-  return { tier, margin, reason: 'You do not meet the requirements for this course yet.' };
+  const scoreOnly = !eligible && /below the cut-off/.test(details); // subjects and grades fine, score short
+  if (!eligible && !scoreOnly) return { tier: null as Tier | null, margin, reason: 'You do not meet the requirements for this course yet.' };
+  if (score === null || !effective) return { tier: eligible ? ('realistic' as Tier) : null, margin, reason: eligible ? 'You meet the requirements for this course.' : 'You do not meet the requirements for this course yet.' };
+  const chance = estimateChance(score, effective.cutOff);
+  const tier = tierOf(chance);
+  if (!tier) return { tier: null as Tier | null, margin, reason: scoreSentence(score, effective.cutOff, effective.estimated, false) };
+  return { tier, margin, reason: `${scoreSentence(score, effective.cutOff, effective.estimated, false)} Estimated chance ${chanceLabel(chance)}.` };
 }
 
 export async function studentInsights(userId: string) {
@@ -107,10 +103,11 @@ export async function studentInsights(userId: string) {
         where: { title: { in: Array.from(new Set(raw.map((r) => String(r.course)))) }, university: { name: { in: schoolNames } } },
         select: {
           id: true, title: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true, jambCutOffMark: true, ...EXAM_FIELDS_SELECT,
-          university: { select: { name: true, schoolType: true, region: true, country: true } },
+          university: { select: { id: true, name: true, schoolType: true, region: true, country: true } },
         },
       })
     : [];
+  const schoolData = await schoolDataFor([...new Set(courses.map((c) => c.university.id))]).catch(() => new Map());
 
   const matches: Match[] = [];
   const seen = new Set<string>();
@@ -121,7 +118,9 @@ export async function studentInsights(userId: string) {
     const eligible = r.eligibility?.status === 'Eligible';
     // Cut-off = sum of the course's JAMB subject scores (see admission/admissionRules).
     const cutOff = courseCutOff(c as any);
-    const placed = placeIn(null, eligible, score, cutOff);
+    const details = typeof r.eligibility?.details === 'string' ? r.eligibility.details : '';
+    const effective = cutOff ? effectiveCutOff({ base: cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: schoolData.get(c.university.id)?.applicantsPerPlace }) : null;
+    const placed = placeIn(eligible, details, score, cutOff, effective);
     const sameCurrency = c.currency === c.acceptanceFeeCurrency;
     matches.push({
       courseId: c.id,

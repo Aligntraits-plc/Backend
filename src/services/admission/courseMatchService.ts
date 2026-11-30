@@ -1,0 +1,333 @@
+/*
+  Course matches for one career on the student's report.
+
+  For every course linked to the career we check JAMB subjects, O'level grades and
+  the UTME score against the course's effective cut-off (see ./chance), then give an
+  estimated chance and a tier.
+
+  Always three tiers (agreed 29 November):
+    1. the chosen career, all universities, three different schools;
+    2. then the student's other careers, labelled "From a related career";
+    3. no course below the cut-off (a high scorer): Reach becomes the most competitive
+       course they qualify for, labelled "Your most ambitious option";
+    4. nothing reaches a Safety net: the card becomes "Ways to a safe option", an honest
+       plan instead of a fake match.
+
+  Course matches need a subscription. Without one, only counts go to the browser.
+  The first time a student sees their matches, the three top picks fill any EMPTY
+  Reach, Realistic match and Safety net slots on the dashboard; slots the student
+  already filled are never replaced.
+*/
+import { db } from '../../config/db';
+import { fail, ok } from '../communityRules';
+import { EXAM_FIELDS_SELECT } from '../studentInsights';
+import { checkCourse, courseRequirements, parseList, type StudentExam } from './admissionRules';
+import { CHANCE_FLOOR, chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf, TIER_LABELS, type Tier } from './chance';
+import { rankingOf, schoolDataFor } from './admissionDataService';
+import { getPredicted, predictedExamsFor, predictedUtmeGeneral } from './predictedResults';
+import { reportForUser } from '../careerReport/careerReportService';
+import { careerLabel } from '../careerReport/reportWriter';
+
+/* Career -> words that appear in course titles (and category names). */
+const CAREER_COURSES: Record<string, string[]> = {
+  IT: ['computer', 'software', 'information technology', 'cyber', 'information system', 'data science'],
+  Engineering: ['engineering'],
+  'Data Science': ['data science', 'statistics', 'computer science', 'mathematics'],
+  Research: ['biochemistry', 'microbiology', 'chemistry', 'physics', 'biology'],
+  Writing: ['english', 'mass communication', 'literature', 'journalism', 'creative writing'],
+  Medicine: ['medicine', 'surgery', 'mbbs', 'dentistry', 'dental'],
+  Healthcare: ['nursing', 'pharmacy', 'physiotherapy', 'medical laboratory', 'public health', 'radiography', 'nutrition'],
+  Psychology: ['psychology'],
+  Counseling: ['counselling', 'counseling', 'psychology'],
+  'Social Work': ['social work', 'sociology'],
+  Teaching: ['education'],
+  HR: ['human resource', 'industrial relations', 'business administration'],
+  Law: ['law'],
+  Government: ['political science', 'public administration', 'international relations'],
+  Accounting: ['accounting', 'accountancy'],
+  Finance: ['finance', 'banking', 'actuarial'],
+  Banking: ['banking', 'finance'],
+  Economics: ['economics'],
+  Marketing: ['marketing', 'mass communication', 'advertising'],
+  Sales: ['marketing', 'business administration'],
+  'Public Relations': ['mass communication', 'public relations', 'journalism'],
+  Business: ['business administration', 'management', 'entrepreneurship'],
+  Management: ['business administration', 'management'],
+  'Mid-Level Mgmt': ['business administration', 'management'],
+  Entrepreneurship: ['entrepreneurship', 'business administration'],
+  Startups: ['entrepreneurship', 'computer science', 'business administration'],
+  Consulting: ['economics', 'business administration', 'management'],
+  'Support/Admin': ['office', 'secretarial', 'business administration', 'public administration'],
+};
+const keywordsFor = (career: string) => CAREER_COURSES[career] || [careerLabel(career).toLowerCase()];
+
+type CourseRow = Awaited<ReturnType<typeof loadCourses>>[number];
+async function loadCourses(keywords: string[]) {
+  return db.course.findMany({
+    where: {
+      OR: [
+        ...keywords.map((k) => ({ title: { contains: k, mode: 'insensitive' as const } })),
+        ...keywords.map((k) => ({ category: { name: { contains: k, mode: 'insensitive' as const } } })),
+      ],
+    },
+    select: {
+      id: true,
+      title: true,
+      price: true,
+      currency: true,
+      acceptanceFee: true,
+      acceptanceFeeCurrency: true,
+      jambCutOffMark: true,
+      duration: true,
+      ...EXAM_FIELDS_SELECT,
+      university: { select: { id: true, name: true, schoolType: true, region: true } },
+    },
+    take: 4000,
+  });
+}
+
+const SCHOOL_TYPE: Record<string, string> = { FEDERAL_UNIVERSITY: 'Federal', PRIVATE_UNIVERSITY: 'Private', PUBLIC_UNIVERSITY: 'State' };
+
+/** Year one cost: tuition plus acceptance fee, only when both are in naira and a fee is listed. */
+function yearOneCost(c: CourseRow): number | null {
+  const tuition = c.currency === 'NGN' && c.price > 0 ? c.price : 0;
+  const acceptance = c.acceptanceFeeCurrency === 'NGN' && c.acceptanceFee > 0 ? c.acceptanceFee : 0;
+  return tuition > 0 ? Math.round(tuition + acceptance) : null;
+}
+
+/** The student's real exams from their saved academic records. */
+async function realExams(userId: string): Promise<StudentExam[]> {
+  const rows = await db.academicRecord.findMany({ where: { userId } });
+  const exams: StudentExam[] = [];
+  for (const r of rows as Record<string, any>[]) {
+    for (let i = 1; i <= 10; i++) {
+      const examType = String(r[`ExamType${i}`] || '').trim();
+      if (!examType) continue;
+      const subjects = parseList(r[`ExamType${i}Subjects`]);
+      const grades = parseList(r[`ExamType${i}SubGrades`]);
+      if (subjects.length) exams.push({ examType, subjects, grades });
+    }
+  }
+  return exams;
+}
+const hasJamb = (exams: StudentExam[]) => exams.some((e) => ['JAMB', 'UTME'].includes(e.examType.toUpperCase()));
+
+export type Match = {
+  courseId: string;
+  title: string;
+  school: string;
+  schoolId: string;
+  schoolType: string;
+  region: string | null;
+  tier: Tier;
+  tierLabel: string;
+  chance: number;
+  chanceLabel: string;
+  score: number;
+  cutOff: number;
+  estimated: boolean;
+  explanation: string;
+  ranking: { label: string; source: string } | null;
+  yearOneCost: number | null;
+  career: string;
+  careerLabel: string;
+  fromCareer: string | null; // set when the course came from a related career
+  ambitious?: boolean;
+  rankOrder: number;
+};
+
+async function scoreCourses(courses: CourseRow[], exams: StudentExam[] | null, predictedFor: Awaited<ReturnType<typeof getPredicted>>, career: string) {
+  const data = await schoolDataFor([...new Set(courses.map((c) => c.university.id))]);
+  const out: Match[] = [];
+  for (const c of courses) {
+    const req = courseRequirements(c as any);
+    if (req.utme.length === 0) continue; // no JAMB requirement on record: cannot be matched honestly yet
+    const built = predictedFor ? predictedExamsFor({ requirements: req.utme[0].requirements }, predictedFor) : null;
+    const studentExams = built ? built.exams : exams || [];
+    const check = checkCourse(c as any, studentExams);
+    if (!check.subjectsOk || !check.olevelOk || check.score === null || check.cutOff === null) continue;
+    const d = data.get(c.university.id);
+    const eff = effectiveCutOff({ base: check.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: d?.applicantsPerPlace });
+    const chance = estimateChance(check.score, eff.cutOff);
+    const tier = tierOf(chance);
+    if (!tier) continue;
+    const rank = rankingOf(d);
+    out.push({
+      courseId: c.id,
+      title: c.title,
+      school: c.university.name,
+      schoolId: c.university.id,
+      schoolType: SCHOOL_TYPE[c.university.schoolType] || '',
+      region: c.university.region || null,
+      tier,
+      tierLabel: TIER_LABELS[tier],
+      chance,
+      chanceLabel: chanceLabel(chance),
+      score: check.score,
+      cutOff: eff.cutOff,
+      estimated: eff.estimated,
+      explanation: scoreSentence(check.score, eff.cutOff, eff.estimated, !!predictedFor),
+      ranking: rank ? { label: rank.label, source: rank.source } : null,
+      yearOneCost: yearOneCost(c),
+      career,
+      careerLabel: careerLabel(career),
+      fromCareer: null,
+      rankOrder: rank ? rank.order : 9999,
+    });
+  }
+  return out;
+}
+
+/** Picks one course per tier at three different schools: best ranked first, then best chance. */
+function pickTop(primary: Match[], related: Match[]) {
+  const used = new Set<string>();
+  const top: Partial<Record<Tier, Match>> = {};
+  const byQuality = (a: Match, b: Match) => a.rankOrder - b.rankOrder || b.chance - a.chance;
+  const tryPick = (pool: Match[], tier: Tier, from: string | null) => {
+    if (top[tier]) return;
+    const hit = pool.filter((m) => m.tier === tier && !used.has(m.schoolId)).sort(byQuality)[0];
+    if (hit) {
+      top[tier] = from ? { ...hit, fromCareer: from } : hit;
+      used.add(hit.schoolId);
+    }
+  };
+  for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(primary, tier, null);
+  for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(related, tier, 'related');
+  // A high scorer may have nothing below the cut-off: offer the most competitive course they qualify for.
+  if (!top.reach) {
+    const pool = [...primary, ...related].filter((m) => !used.has(m.schoolId) && m !== top.realistic && m !== top.safety);
+    const hit = pool.sort((a, b) => b.cutOff - a.cutOff || a.rankOrder - b.rankOrder)[0];
+    if (hit) {
+      top.reach = { ...hit, tier: 'reach', tierLabel: TIER_LABELS.reach, ambitious: true, fromCareer: related.includes(hit) ? 'related' : null };
+      used.add(hit.schoolId);
+    }
+  }
+  return top;
+}
+
+const SAFE_PLAN = {
+  title: 'Ways to a safe option',
+  steps: [
+    'Direct Entry: an A level, JUPEB or IJMB programme, or a diploma, can take you into 200 level without a high UTME score.',
+    'A different JAMB subject combination may open more courses in this career. Check the subjects each course asks for.',
+    'Retaking UTME with more preparation is a common route. Many students raise their score by 30 or more marks.',
+  ],
+};
+
+export type CourseMatches = {
+  career: string;
+  careerLabel: string;
+  mode: 'real' | 'predicted';
+  score: number;
+  predictedRange: { low: number; high: number } | null;
+  locked: boolean;
+  counts: { top: number; others: number };
+  top: { tier: Tier; tierLabel: string; match: Match | null; plan?: typeof SAFE_PLAN }[];
+  others: Match[];
+  savedTiers: Tier[];
+};
+
+async function buildMatches(userId: string, career: string) {
+  const report = await reportForUser(userId);
+  if (!report) return { error: fail(404, 'Take the career survey first.', { code: 'NO_REPORT' }) };
+  const careers = report.writing.careers.map((c) => c.key);
+  if (!careers.includes(career)) return { error: fail(400, 'Pick one of the careers on your report.') };
+
+  const exams = await realExams(userId);
+  const predicted = hasJamb(exams) ? null : await getPredicted(userId);
+  if (!hasJamb(exams) && !predicted) return { error: fail(409, 'Add your results to see courses for this career.', { code: 'NO_RESULTS' }) };
+  // Predicted students keep any real O'level they already added out of it: matches use the predicted set.
+
+  const primaryCourses = await loadCourses(keywordsFor(career));
+  const primary = await scoreCourses(primaryCourses, predicted ? null : exams, predicted, career);
+  const primaryIds = new Set(primary.map((m) => m.courseId));
+  let related: Match[] = [];
+  for (const other of careers.filter((c) => c !== career)) {
+    const list = await scoreCourses(await loadCourses(keywordsFor(other)), predicted ? null : exams, predicted, other);
+    related = related.concat(list.filter((m) => !primaryIds.has(m.courseId)).map((m) => ({ ...m, fromCareer: careerLabel(other) })));
+  }
+  const seen = new Set<string>();
+  related = related.filter((m) => (seen.has(m.courseId) ? false : (seen.add(m.courseId), true)));
+
+  const top = pickTop(primary, related);
+  // Name the related career on the card.
+  for (const t of Object.values(top)) if (t && t.fromCareer === 'related') t.fromCareer = related.find((r) => r.courseId === t.courseId)?.fromCareer || 'a related career';
+
+  const topIds = new Set(Object.values(top).filter(Boolean).map((m) => m!.courseId));
+  const others = [...primary, ...related]
+    .filter((m) => !topIds.has(m.courseId) && m.chance >= CHANCE_FLOOR)
+    .sort((a, b) => b.chance - a.chance || a.rankOrder - b.rankOrder)
+    .slice(0, 40);
+
+  const general = predicted ? predictedUtmeGeneral(predicted.subjects) : null;
+  const score = predicted ? general!.low : Object.values(top).find(Boolean)?.score ?? primary[0]?.score ?? 0;
+  return {
+    result: {
+      career,
+      careerLabel: careerLabel(career),
+      mode: (predicted ? 'predicted' : 'real') as 'real' | 'predicted',
+      score,
+      predictedRange: general ? { low: general.low, high: general.high } : null,
+      top,
+      others,
+    },
+  };
+}
+
+const tierList = (top: Partial<Record<Tier, Match>>) =>
+  (['reach', 'realistic', 'safety'] as Tier[]).map((tier) =>
+    top[tier] ? { tier, tierLabel: TIER_LABELS[tier], match: top[tier]! } : tier === 'safety' ? { tier, tierLabel: TIER_LABELS[tier], match: null, plan: SAFE_PLAN } : { tier, tierLabel: TIER_LABELS[tier], match: null }
+  );
+
+const paid = (u: { payment_plan: string | null; payment_plan_expires_at: Date | null } | null) =>
+  !!(u?.payment_plan && u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() > Date.now());
+
+/** Fills only the EMPTY dashboard slots with the top picks. Returns the tiers that were filled. */
+async function fillEmptySlots(userId: string, top: Partial<Record<Tier, Match>>) {
+  const existing = await db.shortlistItem.findMany({ where: { userId }, select: { tier: true, courseId: true } });
+  const filled = new Set(existing.map((e) => e.tier));
+  const saved: Tier[] = [];
+  for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) {
+    const m = top[tier];
+    if (!m || filled.has(tier) || existing.some((e) => e.courseId === m.courseId)) continue;
+    await db.shortlistItem.create({ data: { userId, courseId: m.courseId, tier } }).catch(() => undefined);
+    saved.push(tier);
+  }
+  return saved;
+}
+
+/** The student's own course page. */
+export async function myCourseMatchesService(user: { id: string }, career: unknown) {
+  const key = typeof career === 'string' ? career : '';
+  const built = await buildMatches(user.id, key);
+  if (built.error) return built.error;
+  const r = built.result!;
+  const account = await db.user.findUnique({ where: { id: user.id }, select: { payment_plan: true, payment_plan_expires_at: true } });
+  const counts = { top: Object.values(r.top).filter(Boolean).length, others: r.others.length };
+  if (!paid(account)) {
+    // Locked: only the tier labels and counts. No course, school or chance leaves the server.
+    return ok<CourseMatches>({ ...r, locked: true, counts, top: (['reach', 'realistic', 'safety'] as Tier[]).map((tier) => ({ tier, tierLabel: TIER_LABELS[tier], match: null })), others: [], savedTiers: [] });
+  }
+  const savedTiers = await fillEmptySlots(user.id, r.top);
+  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers });
+}
+
+/** The same page on the parent link: read only, nothing saved. */
+export async function parentCourseMatches(userId: string, career: unknown) {
+  const key = typeof career === 'string' ? career : '';
+  const built = await buildMatches(userId, key);
+  if (built.error) return built.error;
+  const r = built.result!;
+  const account = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
+  const counts = { top: Object.values(r.top).filter(Boolean).length, others: r.others.length };
+  if (!paid(account)) return ok<CourseMatches>({ ...r, locked: true, counts, top: (['reach', 'realistic', 'safety'] as Tier[]).map((tier) => ({ tier, tierLabel: TIER_LABELS[tier], match: null })), others: [], savedTiers: [] });
+  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers: [] });
+}
+
+/** Whether the student has results the course page can use (real JAMB, or predicted). */
+export async function resultsStatusService(user: { id: string }) {
+  const exams = await realExams(user.id);
+  if (hasJamb(exams)) return ok({ mode: 'real' as const });
+  const p = await getPredicted(user.id);
+  return ok({ mode: p ? ('predicted' as const) : null });
+}

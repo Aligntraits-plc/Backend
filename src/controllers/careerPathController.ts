@@ -6,6 +6,7 @@ import {
   getRecommendedCoursesService,
   submitAnswersService,
   submitAnswersServiceServer,
+  submitMySurveyService,
   // getCareerPathService,
 } from '../services/careerPathService';
 
@@ -42,7 +43,7 @@ export const submitServerCareerAnswers = async (
   next: NextFunction
 ) => {
   try {
-    const { answers, firstName, lastName, email } = req.body;
+    const { answers, firstName, lastName, email, personality } = req.body;
     if (!answers || !Array.isArray(answers) || !answers.length) {
       return res.status(400).json({
         ok: false,
@@ -53,7 +54,8 @@ export const submitServerCareerAnswers = async (
       answers,
       firstName,
       lastName,
-      email
+      email,
+      personality
     );
     res.status(result.status || 200).json(result);
   } catch (error) {
@@ -99,6 +101,17 @@ export const getRecommendedCourses = async (
       return res.status(result.status).json(result);
     }
     res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Signed-in students: both parts of the survey, saved to their own account.
+export const submitMySurvey = async (req: Request, res: Response<WetrocloudResponse | ErrorResponse>, next: NextFunction) => {
+  try {
+    const userId = (req.user as any)?.id ?? '';
+    const result = await submitMySurveyService(userId, req.body?.answers, req.body?.personality);
+    res.status(result.status || (result.ok ? 201 : 400)).json(result);
   } catch (error) {
     next(error);
   }

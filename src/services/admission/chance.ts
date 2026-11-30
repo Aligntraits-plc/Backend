@@ -1,0 +1,97 @@
+/*
+  Estimated chance of admission, from a UTME score and a course's cut-off.
+
+  Agreed with Tosin (29 November 2026):
+    - at the cut-off the chance is 50%;
+    - 25% above the cut-off is the top of the scale;
+    - the top is 95% ("Very likely"), never 100%, because no one can promise admission;
+    - 15% below the cut-off is 10%; lower than that is not shown as a match.
+  Tiers: Reach 10% to 49%, Realistic match 50% to 79%, Safety net 80% and above.
+
+  Effective cut-off: the course's own cut-off (sum of its JAMB subject scores) plus
+    - a course margin for courses in high demand (+40) or medium demand (+20),
+      halved at private universities, where competition for places is lower;
+    - a school margin from applicants per place (+40 for 10 or more, +25 for 5 to 10,
+      +10 for 2 to 5), when the school's demand has been uploaded.
+  Margins are only an estimate until departmental cut-offs are uploaded.
+*/
+
+export const CHANCE_CAP = 95;
+export const CHANCE_FLOOR = 10;
+export type Tier = 'reach' | 'realistic' | 'safety';
+export const TIER_LABELS: Record<Tier, string> = { reach: 'Reach', realistic: 'Realistic match', safety: 'Safety net' };
+
+export function estimateChance(score: number, cutOff: number): number {
+  if (!(score > 0) || !(cutOff > 0)) return 0;
+  const r = score / cutOff;
+  let c: number;
+  if (r >= 1.25) c = CHANCE_CAP;
+  else if (r >= 1) c = 50 + ((r - 1) / 0.25) * (CHANCE_CAP - 50);
+  else if (r >= 0.85) c = CHANCE_FLOOR + ((r - 0.85) / 0.15) * (50 - CHANCE_FLOOR);
+  else c = Math.max(0, CHANCE_FLOOR * (r / 0.85) - 1); // below the floor: not a match
+  return Math.round(Math.min(CHANCE_CAP, c));
+}
+
+export function tierOf(chance: number): Tier | null {
+  if (chance >= 80) return 'safety';
+  if (chance >= 50) return 'realistic';
+  if (chance >= CHANCE_FLOOR) return 'reach';
+  return null;
+}
+
+export const chanceLabel = (chance: number) => (chance >= CHANCE_CAP ? `${CHANCE_CAP}% · Very likely` : `${chance}%`);
+
+/* ---------------- Demand ---------------- */
+
+const HIGH_DEMAND = [
+  'medicine', 'surgery', 'mbbs', 'dentistry', 'dental surgery', 'nursing', 'pharmacy', 'law', 'physiotherapy',
+  'medical laboratory', 'radiography', 'optometry', 'computer science', 'software engineering', 'computer engineering',
+  'cyber security', 'cybersecurity', 'information technology', 'accounting', 'mass communication', 'electrical',
+  'petroleum engineering', 'chemical engineering', 'mechanical engineering', 'economics', 'architecture',
+];
+const MEDIUM_DEMAND = [
+  'engineering', 'biochemistry', 'microbiology', 'business administration', 'banking', 'finance', 'political science',
+  'international relations', 'psychology', 'estate management', 'quantity surveying', 'public health', 'nutrition',
+  'anatomy', 'physiology', 'marketing', 'actuarial', 'statistics', 'industrial chemistry', 'data science',
+];
+
+export type DemandLevel = 'high' | 'medium' | 'standard';
+export function courseDemand(title: string): DemandLevel {
+  const t = ` ${String(title || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ')} `;
+  if (HIGH_DEMAND.some((k) => t.includes(` ${k}`))) return 'high';
+  if (MEDIUM_DEMAND.some((k) => t.includes(` ${k}`))) return 'medium';
+  return 'standard';
+}
+
+export function schoolMargin(applicantsPerPlace: number | null | undefined): number {
+  const a = Number(applicantsPerPlace);
+  if (!Number.isFinite(a) || a <= 0) return 0;
+  if (a >= 10) return 40;
+  if (a >= 5) return 25;
+  if (a >= 2) return 10;
+  return 0;
+}
+
+export function effectiveCutOff(input: {
+  base: number;
+  title: string;
+  schoolType?: string | null;
+  applicantsPerPlace?: number | null;
+}): { cutOff: number; estimated: boolean; demand: DemandLevel } {
+  const demand = courseDemand(input.title);
+  let course = demand === 'high' ? 40 : demand === 'medium' ? 20 : 0;
+  if (String(input.schoolType || '').toUpperCase().includes('PRIVATE')) course = Math.round(course / 2);
+  const school = schoolMargin(input.applicantsPerPlace);
+  const cutOff = Math.min(400, Math.round(input.base + course + school));
+  return { cutOff, estimated: course + school > 0, demand };
+}
+
+/** One plain sentence about the score against the cut-off. */
+export function scoreSentence(score: number, cutOff: number, estimated: boolean, predicted: boolean): string {
+  const your = predicted ? `Your predicted ${score}` : `Your ${score}`;
+  const cut = estimated ? `this course's estimated cut-off of ${cutOff}` : `the cut-off of ${cutOff}`;
+  if (score >= cutOff * 1.25) return `${your} is well above ${cut}.`;
+  if (score >= cutOff) return `${your} is above ${cut}.`;
+  const d = cutOff - score;
+  return `${your} is ${d} ${d === 1 ? 'mark' : 'marks'} below ${cut}.`;
+}

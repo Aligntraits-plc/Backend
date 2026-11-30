@@ -1,3 +1,4 @@
+import { checkPersonality, createReport } from './careerReport/careerReportService';
 import { PrismaClient, Roles } from '@prisma/client';
 import dotenv from 'dotenv';
 import Wetrocloud from 'wetro-sdk';
@@ -915,9 +916,20 @@ async function submitAnswersServiceServer(
   answers: { question: string; answer: string }[],
   firstName?: string,
   lastName?: string,
-  email?: string
+  email?: string,
+  personality?: unknown
 ): Promise<WetrocloudResponse> {
   let userId: string | null = null;
+
+  // Part 1 of the survey (personality). Checked before anything is saved, so a
+  // retake inside 7 days, or a missing answer, changes nothing.
+  let personalityResult: PersonalityResult | undefined;
+  if (personality !== undefined) {
+    const existing = email ? await getUserByEmail(email) : null;
+    const checked = await checkPersonality(existing?.id ?? null, personality);
+    if (checked.error) return checked.error as unknown as WetrocloudResponse;
+    personalityResult = checked.result;
+  }
 
   // Handle user creation or retrieval based on email
   if (email) {
@@ -1025,6 +1037,9 @@ async function submitAnswersServiceServer(
       answers,
       careerPathMappingServer
     );
+    if (careerResult.ok && personalityResult) {
+      await saveReportFromResult(userId, personalityResult, careerResult, 'survey');
+    }
     return careerResult;
   } catch (error) {
     console.error('Error submitting answers:', error);
@@ -1596,17 +1611,50 @@ async function getRecommendedCoursesService(
 
 /** Saves survey answers for an account that already exists, without the generic
     welcome email. Used by school survey sessions, which send their own invitation. */
+type PersonalityResult = NonNullable<Awaited<ReturnType<typeof checkPersonality>>['result']>;
+
 async function saveSurveyAnswersForUser(
   userId: string,
-  answers: { question: string; answer: string }[]
+  answers: { question: string; answer: string }[],
+  personality?: PersonalityResult
 ): Promise<WetrocloudResponse> {
-  return calculateCareerPathFromMappingServer(userId, answers, careerPathMappingServer);
+  const result = await calculateCareerPathFromMappingServer(userId, answers, careerPathMappingServer);
+  if (result.ok && personality) await saveReportFromResult(userId, personality, result, 'session');
+  return result;
+}
+
+/** Signed-in students (the Career path page and retakes): both survey parts, tied to their own account. */
+async function submitMySurveyService(userId: string, answers: unknown, personality: unknown): Promise<WetrocloudResponse> {
+  const clean = Array.isArray(answers)
+    ? (answers as any[])
+        .filter((a) => a && typeof a.question === 'string' && typeof a.answer === 'string')
+        .map((a) => ({ question: String(a.question).slice(0, 300), answer: String(a.answer).slice(0, 300) }))
+    : [];
+  if (clean.length === 0) return { ok: false, status: 400, message: 'Answer the career questions in part 2 of the survey.' };
+  const checked = await checkPersonality(userId, personality);
+  if (checked.error) return checked.error as unknown as WetrocloudResponse;
+  const result = await calculateCareerPathFromMappingServer(userId, clean, careerPathMappingServer);
+  if (result.ok && checked.result) await saveReportFromResult(userId, checked.result, result, 'survey');
+  return result;
+}
+
+/** Turns the career answers' top careers and the personality scores into a saved report. */
+async function saveReportFromResult(userId: string, personality: PersonalityResult, careerResult: WetrocloudResponse, source: string) {
+  try {
+    const careers: string[] = ((careerResult as any)?.data?.recommendedCareers || [])
+      .map((c: any) => (typeof c === 'string' ? c : c?.career))
+      .filter(Boolean);
+    await createReport(userId, personality.scores, personality.strongest, careers, source);
+  } catch (e) {
+    console.error('[career-report] could not save the report', e);
+  }
 }
 
 export {
   saveSurveyAnswersForUser,
   submitAnswersService,
   submitAnswersServiceServer,
+  submitMySurveyService,
   getCareerPathService,
   // recommended courses service
   getRecommendedCoursesService,

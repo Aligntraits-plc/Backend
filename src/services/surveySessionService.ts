@@ -26,6 +26,7 @@ import { applySchoolSeat } from './schoolCodeService';
 import { linkStudentToSchool } from './partnerSchoolService';
 import { sendNotice, siteUrl } from './rolesMail';
 import { saveSurveyAnswersForUser } from './careerPathService';
+import { checkPersonality } from './careerReport/careerReportService';
 import { saveEmailVerificationToken } from '../models/tokenModel';
 
 type AnyUser = { id: string; role: string; email: string; firstname: string; lastname: string };
@@ -314,6 +315,14 @@ export async function submitSurveyService(token: unknown, input: Record<string, 
   const earlier = await retryableAccount(email, row.schoolId);
   if (earlier.blocked) return fail(409, EXISTING, { code: 'EXISTING_ACCOUNT' });
 
+  // Part 1 (personality). Older pages without it still save the career answers.
+  let personality: Awaited<ReturnType<typeof checkPersonality>>['result'];
+  if (input?.personality !== undefined) {
+    const checked = await checkPersonality(earlier.user?.id ?? null, input.personality);
+    if (checked.error) return checked.error;
+    personality = checked.result;
+  }
+
   // Take a place first, so the session never goes over the number the counsellor set.
   const place = await db.$queryRawUnsafe<any[]>(
     `UPDATE "survey_sessions" SET "used" = "used" + 1 WHERE "id" = $1 AND "used" < "maxStudents" RETURNING "id"`,
@@ -327,7 +336,7 @@ export async function submitSurveyService(token: unknown, input: Record<string, 
       : await db.user.create({ data: { firstname, lastname, email, password: '', emailVerified: null, role: Roles.USER } });
     await linkStudentToSchool(student.id, row.schoolId, 'session', { classLevel });
     await applySchoolSeat(row.schoolId, student.id);
-    const saved = await saveSurveyAnswersForUser(student.id, answers);
+    const saved = await saveSurveyAnswersForUser(student.id, answers, personality);
     if (!saved?.ok) throw new Error(saved?.message || 'Could not save the answers');
   } catch (error) {
     // Give the place back, so the student can press Finish again.

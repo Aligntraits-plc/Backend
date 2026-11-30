@@ -72,6 +72,8 @@ import {
 import {
   parentLinkService,
   publicParentReportService,
+  parentCoursesService,
+  parentUnlockService,
   removeApplicationService,
   removeShortlistService,
   saveApplicationService,
@@ -206,5 +208,7 @@ router.get('/workshops', loginRequired, handle((req) => listWorkshopsService(me(
 router.get('/workshops/:slug', loginRequired, handle((req) => getWorkshopService(me(req), req.params.slug)));
 router.put('/workshops/:slug/notify', loginRequired, handle((req) => notifyWorkshopService(me(req), req.params.slug, req.body?.on)));
 router.get('/reports/parent/:token', handle((req) => publicParentReportService(req.params.token)));
+router.get('/reports/parent/:token/courses', handle((req) => parentCoursesService(req.params.token, req.query.career)));
+router.post('/reports/parent/:token/unlock', handle((req) => parentUnlockService(req.params.token, req.body || {})));
 
 export default router;
