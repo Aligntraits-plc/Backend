@@ -331,3 +331,93 @@ export async function resultsStatusService(user: { id: string }) {
   const p = await getPredicted(user.id);
   return ok({ mode: p ? ('predicted' as const) : null });
 }
+
+/* ---------------- The Admission report: the three saved courses ---------------- */
+
+/*
+  What the parent link and the printout call the Admission report: the courses saved
+  in the student's Reach, Realistic match and Safety net slots on the dashboard.
+  States (agreed 30 November and 1 December 2026):
+    noResults   no JAMB and no predicted results yet: nothing to show
+    locked      results added but not subscribed: a count only, no course names
+    noneSaved   subscribed but no slot filled yet (they have not opened a career)
+    ready       up to three courses, each with its estimated chance today
+*/
+export type SavedCourse = {
+  tier: Tier;
+  tierLabel: string;
+  courseId: string;
+  title: string;
+  school: string;
+  schoolType: string;
+  region: string | null;
+  chance: number | null; // null when the course no longer matches the student's results
+  chanceLabel: string | null;
+  explanation: string | null;
+  ranking: { label: string; source: string } | null;
+  yearOneCost: number | null;
+};
+export type SavedCourses = {
+  status: 'noResults' | 'locked' | 'noneSaved' | 'ready';
+  mode: 'real' | 'predicted' | null;
+  savedCount: number;
+  items: SavedCourse[];
+};
+
+const TIER_ORDER: Tier[] = ['reach', 'realistic', 'safety'];
+
+export async function savedCoursesFor(userId: string): Promise<SavedCourses> {
+  const exams = await realExams(userId);
+  const predicted = hasJamb(exams) ? null : await getPredicted(userId);
+  const mode = hasJamb(exams) ? 'real' : predicted ? 'predicted' : null;
+  if (!mode) return { status: 'noResults', mode: null, savedCount: 0, items: [] };
+
+  // One course per tier: the first one saved in each slot.
+  const rows = await db.shortlistItem.findMany({ where: { userId }, orderBy: { createdAt: 'asc' }, select: { tier: true, courseId: true } });
+  const slots = TIER_ORDER.map((tier) => rows.find((r) => r.tier === tier)).filter((r): r is { tier: string; courseId: string } => !!r);
+
+  const account = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
+  if (!paid(account)) return { status: 'locked', mode, savedCount: slots.length, items: [] };
+  if (slots.length === 0) return { status: 'noneSaved', mode, savedCount: 0, items: [] };
+
+  const courses = await db.course.findMany({
+    where: { id: { in: slots.map((s) => s.courseId) } },
+    select: {
+      id: true, title: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true,
+      jambCutOffMark: true, duration: true, ...EXAM_FIELDS_SELECT,
+      university: { select: { id: true, name: true, schoolType: true, region: true } },
+    },
+  });
+  // Today's chance for each saved course, worked out exactly like the course page.
+  const scored = await scoreCourses(courses, predicted ? null : exams, predicted, '');
+  const data = await schoolDataFor([...new Set(courses.map((c) => c.university.id))]);
+
+  const items: SavedCourse[] = [];
+  for (const slot of slots) {
+    const course = courses.find((c) => c.id === slot.courseId);
+    if (!course) continue; // the course was removed from the catalogue
+    const tier = slot.tier as Tier;
+    const match = scored.find((m) => m.courseId === course.id);
+    const rank = rankingOf(data.get(course.university.id));
+    items.push({
+      tier,
+      tierLabel: TIER_LABELS[tier],
+      courseId: course.id,
+      title: course.title,
+      school: course.university.name,
+      schoolType: SCHOOL_TYPE[course.university.schoolType] || '',
+      region: course.university.region || null,
+      chance: match ? match.chance : null,
+      chanceLabel: match ? match.chanceLabel : null,
+      explanation: match ? match.explanation : null,
+      ranking: rank ? { label: rank.label, source: rank.source } : null,
+      yearOneCost: yearOneCost(course),
+    });
+  }
+  return { status: items.length ? 'ready' : 'noneSaved', mode, savedCount: items.length, items };
+}
+
+/** The student's own Admission report, for the printout. */
+export async function mySavedCoursesService(user: { id: string }) {
+  return ok(await savedCoursesFor(user.id));
+}

@@ -3,7 +3,7 @@
   tier, your top matches, the applications you track, what is coming up, and
   a link to share a plain-words report with your parents.
 */
-import { parentCourseMatches } from './admission/courseMatchService';
+import { parentCourseMatches, savedCoursesFor } from './admission/courseMatchService';
 import { initializeParentUnlock } from './monthlyPaymentService';
 import { reportForUser } from './careerReport/careerReportService';
 import jwt from 'jsonwebtoken';
@@ -176,10 +176,12 @@ export async function parentLinkService(user: AnyUser) {
 
 /** Builds the report a parent sees, or a counsellor prints. */
 export async function buildReport(userId: string) {
-  const [user, link, personality] = await Promise.all([
+  const [user, link, personality, admission] = await Promise.all([
     db.user.findUnique({ where: { id: userId }, select: { id: true, firstname: true, lastname: true, region: true, payment_plan: true, payment_plan_expires_at: true } }),
     db.partnerSchoolStudent.findUnique({ where: { userId }, include: { school: { select: { name: true } } } }),
     reportForUser(userId).catch(() => null),
+    // The three saved courses, or why they can't be shown yet (see savedCoursesFor).
+    savedCoursesFor(userId).catch(() => null),
   ]);
   if (!user) return null;
   const report = await studentReport(userId);
@@ -197,6 +199,7 @@ export async function buildReport(userId: string) {
     personality,
     // Whether course matches are unlocked; the parent link offers "Unlock for <name>" when not.
     subscribed: !!(user.payment_plan && user.payment_plan_expires_at && user.payment_plan_expires_at.getTime() > Date.now()),
+    admission,
     ...report,
   };
 }

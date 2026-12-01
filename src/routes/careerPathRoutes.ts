@@ -13,9 +13,9 @@ import {
   myReportsService,
   oneReportService,
   reportFeedbackService,
-  skipFeedbackService,
+  feedbackShownService,
 } from '../services/careerReport/careerReportService';
-import { myCourseMatchesService, resultsStatusService } from '../services/admission/courseMatchService';
+import { myCourseMatchesService, resultsStatusService, mySavedCoursesService } from '../services/admission/courseMatchService';
 import { myPredictedService, savePredictedService } from '../services/admission/predictedResults';
 // import MessageResponse from '../types/messageResponse';
 interface WetrocloudResponse {
@@ -49,8 +49,8 @@ router.post<{}, WetrocloudResponse>(
    GET  /reports                past reports, newest first
    GET  /reports/:id            one past report
    POST /report/choose          { career } the career the student tapped
-   POST /report/feedback        { rating 1 to 5, part, wrong }
-   POST /report/feedback/skip   "Not now" */
+   POST /report/feedback        { rating 1 to 4, part, wrong }
+   POST /report/feedback/shown  the feedback pop-up opened (up to 3 visits per report) */
 const handle =
   (fn: (req: express.Request) => Promise<{ status?: number } & Record<string, any>>) =>
   async (req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -69,15 +69,17 @@ router.get('/reports', loginRequired, handle((req) => myReportsService(me(req)))
 router.get('/reports/:id', loginRequired, handle((req) => oneReportService(me(req), req.params.id)));
 router.post('/report/choose', loginRequired, handle((req) => chooseCareerService(me(req), req.body || {})));
 router.post('/report/feedback', loginRequired, handle((req) => reportFeedbackService(me(req), req.body || {})));
-router.post('/report/feedback/skip', loginRequired, handle((req) => skipFeedbackService(me(req))));
+router.post('/report/feedback/shown', loginRequired, handle((req) => feedbackShownService(me(req))));
 
 /* Course matches for one career on the report (subscription needed for details).
    GET  /courses?career=IT     top three (Reach, Realistic match, Safety net) and other matches
    GET  /results-status        { mode: 'real' | 'predicted' | null }
+   GET  /saved-courses         the Admission report: the three saved courses, for the printout
    GET  /predicted             the student's predicted results
    POST /predicted             { classLevel, terms: [t1, t2], subjects: [{ name, t1, t2 }] x 5 } */
 router.get('/courses', loginRequired, handle((req) => myCourseMatchesService(me(req), req.query.career)));
 router.get('/results-status', loginRequired, handle((req) => resultsStatusService(me(req))));
+router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesService(me(req))));
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));
 router.post('/predicted', loginRequired, handle((req) => savePredictedService(me(req), req.body || {})));
 

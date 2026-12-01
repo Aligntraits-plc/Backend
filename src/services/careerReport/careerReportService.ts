@@ -8,6 +8,11 @@
     career_reports           id, userId, createdAt, scores, strongest, careers, writing,
                              chosenCareer, chosenAt, feedbackAt, feedbackSkips, source
     career_report_feedback   id, reportId, userId, rating, part, wrong, createdAt
+
+  Feedback (agreed 1 December 2026): a pop-up with three questions. Question 1 is
+  rated 1 to 4, an even scale so students can't sit on a middle 3. The pop-up opens
+  on at most FEEDBACK_MAX_SHOWS visits per report; "feedbackSkips" counts the times
+  it was shown without an answer (the column keeps its first name).
 */
 import crypto from 'crypto';
 import { db } from '../../config/db';
@@ -16,6 +21,8 @@ import { readPersonalityAnswers, scorePersonality, TRAITS, rankTraits, type Trai
 import { careerLabel, writeReport, type ReportWriting } from './reportWriter';
 
 export const RETAKE_DAYS = 7;
+export const FEEDBACK_SCALE = 4;
+export const FEEDBACK_MAX_SHOWS = 3;
 const DAY = 24 * 60 * 60 * 1000;
 
 let ready: Promise<void> | null = null;
@@ -101,8 +108,8 @@ function present(r: Row): ReportView {
     strongest: r.strongest.split(',').filter(Boolean) as TraitKey[],
     writing: parse<ReportWriting>(r.writing, { heroLine: '', who: ['', ''], strengths: [], growth: [], careers: [] }),
     chosenCareer: r.chosenCareer,
-    // Ask for feedback once per report, and once more after a "Not now".
-    feedbackDue: num(r.feedbackAt) === null && r.feedbackSkips < 2,
+    // Until answered, the pop-up may open on up to three visits.
+    feedbackDue: num(r.feedbackAt) === null && r.feedbackSkips < FEEDBACK_MAX_SHOWS,
   };
 }
 
@@ -227,7 +234,9 @@ export async function reportFeedbackService(user: AnyUser, input: Record<string,
   const row = await latestRow(user.id);
   if (!row) return fail(404, 'Take the career survey first.');
   const rating = Number(input?.rating);
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return fail(400, 'Choose how well the report describes you, from 1 to 5.');
+  if (!Number.isInteger(rating) || rating < 1 || rating > FEEDBACK_SCALE) {
+    return fail(400, `Choose how well the report describes you, from 1 to ${FEEDBACK_SCALE}.`);
+  }
   const part = typeof input?.part === 'string' && PARTS.includes(input.part) ? input.part : null;
   const wrong = typeof input?.wrong === 'string' ? input.wrong.trim().slice(0, 1000) : '';
   if (num(row.feedbackAt) !== null) return ok({ saved: false }, 'Thanks, we already have your feedback on this report.');
@@ -239,12 +248,13 @@ export async function reportFeedbackService(user: AnyUser, input: Record<string,
   return ok({ saved: true }, 'Thank you for your feedback');
 }
 
-export async function skipFeedbackService(user: AnyUser) {
+/** The pop-up opened on this visit. Counted when it opens, so closing the tab counts too. */
+export async function feedbackShownService(user: AnyUser) {
   await ensureCareerReportTables();
   const row = await latestRow(user.id);
-  if (!row) return ok({ skipped: false });
+  if (!row || num(row.feedbackAt) !== null) return ok({ counted: false });
   await db.$executeRawUnsafe(`UPDATE "career_reports" SET "feedbackSkips" = "feedbackSkips" + 1 WHERE "id" = $1`, row.id);
-  return ok({ skipped: true });
+  return ok({ counted: true, showsLeft: Math.max(0, FEEDBACK_MAX_SHOWS - row.feedbackSkips - 1) });
 }
 
 /** Admins: how the reports are landing. */
@@ -256,7 +266,7 @@ export async function feedbackSummaryService() {
   const count = rows.length;
   const average = count ? Math.round((rows.reduce((a, r) => a + Number(r.rating), 0) / count) * 10) / 10 : null;
   const parts = Object.fromEntries(PARTS.map((p) => [p, rows.filter((r) => r.part === p).length]));
-  return ok({ count, average, parts, recent: rows.filter((r) => r.wrong).slice(0, 20).map((r) => ({ rating: Number(r.rating), wrong: r.wrong, createdAt: Number(r.createdAt) })) });
+  return ok({ count, average, scale: FEEDBACK_SCALE, parts, recent: rows.filter((r) => r.wrong).slice(0, 20).map((r) => ({ rating: Number(r.rating), wrong: r.wrong, createdAt: Number(r.createdAt) })) });
 }
 
 /** The current report for the parent link and the counsellor's printout. */
