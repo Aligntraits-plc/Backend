@@ -8,8 +8,11 @@
   Always three tiers (agreed 29 November):
     1. the chosen career, all universities, three different schools;
     2. then the student's other careers, labelled "From a related career";
-    3. no course below the cut-off (a high scorer): Reach becomes the most competitive
-       course they qualify for, labelled "Your most ambitious option";
+    3. a high scorer, above the cut-off of every course (agreed 2 December):
+         Reach becomes the most competitive course they qualify for ("Most competitive");
+         the page says plainly that every option is above the cut-off;
+       and for anyone, an empty Realistic match takes the course whose chance is closest
+       to 65% at another school. Each card keeps its real estimated chance, never 100%;
     4. nothing reaches a Safety net: the card becomes "Ways to a safe option", an honest
        plan instead of a fake match.
 
@@ -136,7 +139,19 @@ export type Match = {
   rankOrder: number;
 };
 
-async function scoreCourses(courses: CourseRow[], exams: StudentExam[] | null, predictedFor: Awaited<ReturnType<typeof getPredicted>>, career: string) {
+/**
+ * Scores each course the student's subjects and grades qualify for.
+ * Courses whose chance is under the 10% floor are left out; `stats.outOfReach` counts them,
+ * so the caller can tell a true high scorer (above every cut-off) from a student who simply
+ * has no course in the Reach band.
+ */
+async function scoreCourses(
+  courses: CourseRow[],
+  exams: StudentExam[] | null,
+  predictedFor: Awaited<ReturnType<typeof getPredicted>>,
+  career: string,
+  stats?: { outOfReach: number }
+) {
   const data = await schoolDataFor([...new Set(courses.map((c) => c.university.id))]);
   const out: Match[] = [];
   for (const c of courses) {
@@ -150,7 +165,10 @@ async function scoreCourses(courses: CourseRow[], exams: StudentExam[] | null, p
     const eff = effectiveCutOff({ base: check.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: d?.applicantsPerPlace });
     const chance = estimateChance(check.score, eff.cutOff);
     const tier = tierOf(chance);
-    if (!tier) continue;
+    if (!tier) {
+      if (stats) stats.outOfReach++;
+      continue;
+    }
     const rank = rankingOf(d);
     out.push({
       courseId: c.id,
@@ -178,8 +196,11 @@ async function scoreCourses(courses: CourseRow[], exams: StudentExam[] | null, p
   return out;
 }
 
-/** Picks one course per tier at three different schools: best ranked first, then best chance. */
-function pickTop(primary: Match[], related: Match[]) {
+/**
+ * The three top picks, one per tier at three different schools: best ranked first, then best chance. `aboveAll` is true when the student's score is at or above the cut-off
+ * of every course they qualify for on subjects, which is when the high scorer rules apply.
+ */
+export function pickTop(primary: Match[], related: Match[], aboveAll: boolean) {
   const used = new Set<string>();
   const top: Partial<Record<Tier, Match>> = {};
   const byQuality = (a: Match, b: Match) => a.rankOrder - b.rankOrder || b.chance - a.chance;
@@ -193,16 +214,26 @@ function pickTop(primary: Match[], related: Match[]) {
   };
   for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(primary, tier, null);
   for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(related, tier, 'related');
-  // A high scorer may have nothing below the cut-off: offer the most competitive course they qualify for.
+  // Gaps are filled so there are always three picks, each at a school not used yet.
+  const left = () => [...primary, ...related].filter((m) => !used.has(m.schoolId));
+  const take = (tier: Tier, m: Match, extra: Partial<Match> = {}) => {
+    top[tier] = { ...m, tier, tierLabel: TIER_LABELS[tier], fromCareer: related.includes(m) ? 'related' : null, ...extra };
+    used.add(m.schoolId);
+  };
+  // No Reach: the most competitive course they qualify for (highest cut-off).
   if (!top.reach) {
-    const pool = [...primary, ...related].filter((m) => !used.has(m.schoolId) && m !== top.realistic && m !== top.safety);
-    const hit = pool.sort((a, b) => b.cutOff - a.cutOff || a.rankOrder - b.rankOrder)[0];
-    if (hit) {
-      top.reach = { ...hit, tier: 'reach', tierLabel: TIER_LABELS.reach, ambitious: true, fromCareer: related.includes(hit) ? 'related' : null };
-      used.add(hit.schoolId);
-    }
+    const hit = left().sort((a, b) => b.cutOff - a.cutOff || a.rankOrder - b.rankOrder)[0];
+    if (hit) take('reach', hit, { ambitious: true });
   }
-  return top;
+  // No Realistic match: a course of 50% or more whose chance is closest to the middle of
+  // that band (65%). Below 50% it stays empty rather than call a long shot realistic.
+  if (!top.realistic) {
+    const hit = left().filter((m) => m.chance >= 50).sort((a, b) => Math.abs(a.chance - 65) - Math.abs(b.chance - 65) || a.rankOrder - b.rankOrder)[0];
+    if (hit) take('realistic', hit);
+  }
+  // The high scorer note: above every cut-off, so no course was a true Reach.
+  const highScorer = aboveAll && !!top.reach?.ambitious;
+  return { top, highScorer };
 }
 
 const SAFE_PLAN = {
@@ -220,6 +251,7 @@ export type CourseMatches = {
   mode: 'real' | 'predicted';
   score: number;
   predictedRange: { low: number; high: number } | null;
+  highScorer: boolean;
   locked: boolean;
   counts: { top: number; others: number };
   top: { tier: Tier; tierLabel: string; match: Match | null; plan?: typeof SAFE_PLAN }[];
@@ -239,17 +271,20 @@ async function buildMatches(userId: string, career: string) {
   // Predicted students keep any real O'level they already added out of it: matches use the predicted set.
 
   const primaryCourses = await loadCourses(keywordsFor(career));
-  const primary = await scoreCourses(primaryCourses, predicted ? null : exams, predicted, career);
+  const stats = { outOfReach: 0 }; // courses whose cut-off is far above the student's score
+  const primary = await scoreCourses(primaryCourses, predicted ? null : exams, predicted, career, stats);
   const primaryIds = new Set(primary.map((m) => m.courseId));
   let related: Match[] = [];
   for (const other of careers.filter((c) => c !== career)) {
-    const list = await scoreCourses(await loadCourses(keywordsFor(other)), predicted ? null : exams, predicted, other);
+    const list = await scoreCourses(await loadCourses(keywordsFor(other)), predicted ? null : exams, predicted, other, stats);
     related = related.concat(list.filter((m) => !primaryIds.has(m.courseId)).map((m) => ({ ...m, fromCareer: careerLabel(other) })));
   }
   const seen = new Set<string>();
   related = related.filter((m) => (seen.has(m.courseId) ? false : (seen.add(m.courseId), true)));
 
-  const top = pickTop(primary, related);
+  // Above every cut-off: nothing scored under 50% and nothing was too far out of reach.
+  const aboveAll = stats.outOfReach === 0 && [...primary, ...related].every((m) => m.chance >= 50);
+  const { top, highScorer } = pickTop(primary, related, aboveAll);
   // Name the related career on the card.
   for (const t of Object.values(top)) if (t && t.fromCareer === 'related') t.fromCareer = related.find((r) => r.courseId === t.courseId)?.fromCareer || 'a related career';
 
@@ -268,6 +303,8 @@ async function buildMatches(userId: string, career: string) {
       mode: (predicted ? 'predicted' : 'real') as 'real' | 'predicted',
       score,
       predictedRange: general ? { low: general.low, high: general.high } : null,
+      // True when the score is above the cut-off of every course found (no real Reach).
+      highScorer: highScorer && Object.values(top).some(Boolean),
       top,
       others,
     },
@@ -401,7 +438,8 @@ export async function savedCoursesFor(userId: string): Promise<SavedCourses> {
     const rank = rankingOf(data.get(course.university.id));
     items.push({
       tier,
-      tierLabel: TIER_LABELS[tier],
+      // A Reach the student is likely to get (a high scorer's pick) is called what it is.
+      tierLabel: tier === 'reach' && match && match.chance >= 50 ? 'Most competitive' : TIER_LABELS[tier],
       courseId: course.id,
       title: course.title,
       school: course.university.name,
