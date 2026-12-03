@@ -568,6 +568,21 @@ model PilotRequest {
   @@map("pilot_requests")
 }
 
+// Interest in a finance product, from the "Register interest" forms on the Finance pages.
+// Kept apart from the waitlist so each list shows only the people who asked for that product.
+// type: loan | income_share | scholarship | investor. One row per email per type.
+model FinancialInterest {
+  id        String   @id @default(uuid())
+  email     String
+  type      String
+  source    String?
+  createdAt DateTime @default(now())
+
+  @@unique([email, type])
+  @@index([type, createdAt])
+  @@map("financial_interests")
+}
+
 // A code a partner school gives its students. It opens the School partner plan
 // (every AlignTraits feature, no payment) for up to `seats` students, and stops
 // working 30 days after it is created. Admins create codes in the admin panel.

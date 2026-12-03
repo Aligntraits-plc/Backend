@@ -2,7 +2,12 @@
   Requests: everything people ask us for, in one list for admins.
     school      a school, tutorial centre or university asked for a pilot (website form)
     ambassador  a student applied to be an ambassador (website form)
-    loan        someone registered interest in student loans (loan page, waitlist)
+    loan        someone registered interest in student loans (Loans page). Read from
+                financial_interests (type loan), not the general waitlist, so the
+                emails from other forms no longer show here.
+    income_share  someone registered interest in income share plans (Income share page).
+                The admin page has no tab for it yet (waiting for a design yes); the
+                list is ready at ?kind=income_share.
     listing     a student said their school is not on AlignTraits and gave its email
     event       an ambassador suggested an event that needs approval
     chat        a student reported a private chat
@@ -11,9 +16,11 @@
 import { db } from '../config/db';
 import { ensureRolesTables } from './rolesTables';
 import { fail, ok } from './communityRules';
+import { ensureFormsTables } from './formsTables';
 
 type Admin = { id: string };
-const KINDS = ['school', 'ambassador', 'loan', 'listing'] as const;
+const KINDS = ['school', 'ambassador', 'loan', 'income_share', 'listing'] as const;
+const INTEREST_LABEL: Record<string, string> = { loan: 'Registered interest in student loans', income_share: 'Registered interest in income share plans' };
 const STATUS_BY_KIND: Record<string, string[]> = {
   school: ['new', 'contacted', 'scheduled', 'running', 'closed'],
   ambassador: ['new', 'contacted', 'consent_received', 'accepted', 'declined'],
@@ -26,13 +33,13 @@ async function seenAt(userId: string) {
 }
 
 export async function requestsSummaryService(admin: Admin) {
-  await ensureRolesTables();
+  await Promise.all([ensureRolesTables(), ensureFormsTables()]);
   const since = await seenAt(admin.id);
   const after = { createdAt: { gt: since } };
   const [school, ambassador, loan, listing, events, chats] = await Promise.all([
     db.pilotRequest.count({ where: after }),
     db.ambassadorApplication.count({ where: after }),
-    db.waitList.count({ where: after }),
+    db.financialInterest.count({ where: { ...after, type: 'loan' } }),
     db.schoolListingRequest.count({ where: after }),
     db.communityEvent.count({ where: { status: 'DRAFT' } }),
     db.directThread.count({ where: { reportedAt: { not: null } } }),
@@ -42,7 +49,7 @@ export async function requestsSummaryService(admin: Admin) {
 }
 
 export async function listRequestsService(admin: Admin, rawKind: unknown) {
-  await ensureRolesTables();
+  await Promise.all([ensureRolesTables(), ensureFormsTables()]);
   const kind = KINDS.includes(rawKind as any) ? (rawKind as string) : 'school';
   const since = await seenAt(admin.id);
   let items: any[] = [];
@@ -83,9 +90,9 @@ export async function listRequestsService(admin: Admin, rawKind: unknown) {
       whatsapp: r.whatsapp,
       under18: r.ageGroup === 'under_18',
     }));
-  } else if (kind === 'loan') {
-    const rows = await db.waitList.findMany({ orderBy: { createdAt: 'desc' }, take: 500 });
-    items = rows.map((r) => ({ id: r.id, title: r.email, subtitle: 'Registered interest in student loans', status: null, createdAt: r.createdAt, fields: [], email: r.email }));
+  } else if (kind === 'loan' || kind === 'income_share') {
+    const rows = await db.financialInterest.findMany({ where: { type: kind }, orderBy: { createdAt: 'desc' }, take: 500 });
+    items = rows.map((r) => ({ id: r.id, title: r.email, subtitle: INTEREST_LABEL[kind], status: null, createdAt: r.createdAt, fields: [], email: r.email }));
   } else {
     const rows = await db.schoolListingRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 300 });
     items = rows.map((r) => ({

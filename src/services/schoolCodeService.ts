@@ -266,6 +266,15 @@ export async function redeemSchoolCodeService({
     },
   });
 
+  // A school that removed this account ("Not our student") has also taken back its code:
+  // the same school's code cannot cover them again unless the school adds them back.
+  if (row.partnerSchoolId) {
+    const link = await db.partnerSchoolStudent.findUnique({ where: { userId: account.id }, select: { schoolId: true, removedAt: true } });
+    if (link?.removedAt && link.schoolId === row.partnerSchoolId) {
+      return fail(403, `${row.schoolName} removed this account from its list, so its code can't be used. If this is a mistake, ask your school counsellor.`, { code: 'REMOVED' });
+    }
+  }
+
   const already = await db.schoolCodeRedemption.findUnique({
     where: { codeId_userId: { codeId: row.id, userId: account.id } },
   });
@@ -383,6 +392,39 @@ export async function applySchoolSeat(partnerSchoolId: string, userId: string) {
     }
   }
   return false;
+}
+
+/*
+  Taking back a school's coverage, when a counsellor removes a student ("Not our student?").
+
+  Being a student of a school is not the same as being covered by its code:
+    picking your school          school channel only (no seat, no plan)
+    using the school's code      a seat: the School partner plan until the code ends
+  When the school removes the student, both go: they leave the channel (done by the caller)
+  and, if their current plan came from this school's code, the plan ends now and the seat
+  goes back to the code. They then see the subscribe panel for their courses, like anyone
+  without a plan. Paid plans are never touched.
+
+  The ₦0 "school" transaction stays in their billing history as a record. The redemption is
+  deleted so that, if the school adds them back, the code works for them again.
+*/
+export async function revokeSchoolCoverage(partnerSchoolId: string, userId: string): Promise<boolean> {
+  const user = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
+  const latest = await db.schoolCodeRedemption.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' }, include: { code: true } });
+  if (!user || !latest || latest.code.partnerSchoolId !== partnerSchoolId) return false;
+  const coveredByThisCode =
+    user.payment_plan === 'SCHOOL_PARTNER' &&
+    !!user.payment_plan_expires_at &&
+    user.payment_plan_expires_at.getTime() > Date.now() &&
+    user.payment_plan_expires_at.getTime() === latest.code.expiresAt.getTime();
+  await db.$transaction(async (tx) => {
+    await tx.schoolCodeRedemption.delete({ where: { id: latest.id } });
+    if (!coveredByThisCode) return;
+    await tx.user.update({ where: { id: userId }, data: { payment_plan: null, payment_plan_expires_at: new Date() } });
+    // The seat goes back to the code while the code is still live.
+    await tx.$executeRaw`UPDATE "school_codes" SET "used" = GREATEST("used" - 1, 0) WHERE "id" = ${latest.codeId} AND "expiresAt" > NOW()`;
+  });
+  return coveredByThisCode;
 }
 
 // For the student's own profile: which school covers them, and until when.

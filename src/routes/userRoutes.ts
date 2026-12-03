@@ -5,11 +5,11 @@ import {
   updateUserProfile,
   uploadUserPicture,
   updateUserPassword,
-  getUserByEmailData,
   getUserActivity,
   lookupAccount,
 } from '../controllers/userController';
 import MessageResponse from '../types/messageResponse';
+import { rateLimit } from '../middlewares/rateLimit';
 import { upload } from '../services/uploadServices';
 
 const router = express.Router();
@@ -19,14 +19,10 @@ router.get<{}, MessageResponse>('/', loginRequired, getUserData);
 router.get<{}, MessageResponse>('/activity', loginRequired, getUserActivity);
 
 // For visitors: does this email have an account? Yes or no, nothing else.
-router.post<{}, MessageResponse>('/lookup', lookupAccount);
+// Limited per address so nobody can test long lists of emails.
+router.post<{}, MessageResponse>('/lookup', rateLimit({ max: 20, minutes: 10 }), lookupAccount);
 
-// Old address kept only while the frontend update rolls out. It gives the same
-// yes or no answer. Remove it after the new frontend is live.
-router.get<{ email: string }, MessageResponse>(
-  '/email/:email',
-  getUserByEmailData
-);
+// The old GET /users/email/:email lookup was removed (2 Dec 2026): the site uses /lookup.
 
 router.patch<{}, MessageResponse>('/', loginRequired, updateUserProfile);
 

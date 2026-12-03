@@ -1,11 +1,11 @@
 import { db } from '../config/db';
 
 /*
-  Creates the two website-form tables if they are missing, so the forms work even when
+  Creates the website-form tables if they are missing, so the forms work even when
   `prisma db push` has not been run against the live database.
 
-  The SQL below is what Prisma itself generates for the AmbassadorApplication and PilotRequest
-  models in prisma/schema.prisma (same names, types, defaults and indexes), so a later
+  The SQL below is what Prisma itself generates for the AmbassadorApplication, PilotRequest and
+  FinancialInterest models in prisma/schema.prisma (same names, types, defaults and indexes), so a later
   `prisma db push` finds nothing to change. If you edit those models, edit this SQL too.
 
   It runs once per server start, on the first form submission. IF NOT EXISTS makes it safe to
@@ -52,6 +52,17 @@ const STATEMENTS = [
     CONSTRAINT "pilot_requests_pkey" PRIMARY KEY ("id")
   )`,
   `CREATE INDEX IF NOT EXISTS "pilot_requests_createdAt_idx" ON "pilot_requests"("createdAt")`,
+  `CREATE TABLE IF NOT EXISTS "financial_interests" (
+    "id" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "source" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "financial_interests_pkey" PRIMARY KEY ("id")
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "financial_interests_email_type_key" ON "financial_interests"("email", "type")`,
+  `CREATE INDEX IF NOT EXISTS "financial_interests_type_createdAt_idx" ON "financial_interests"("type", "createdAt")`,
 ];
 
 let ready: Promise<void> | null = null;

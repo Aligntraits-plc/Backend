@@ -18,9 +18,14 @@ export function errorHandler(
   console.log(err);
   const statusCode = res.statusCode !== 200 ? res.statusCode : 500;
   res.status(statusCode);
+  // Code details stay on the server unless this is a developer's machine
+  // (NODE_ENV=development). Unexpected errors (500) get a plain message, so a database
+  // or code error is never shown to the public. Errors a route marked on purpose
+  // (400, 404...) keep their message.
+  const dev = process.env.NODE_ENV === 'development';
   res.json({
     ok: false,
-    message: err.message,
-    stack: process.env.NODE_ENV === 'production' ? '🥞' : err.stack,
+    message: statusCode >= 500 && !dev ? 'Something went wrong on our side. Please try again.' : err.message,
+    stack: dev ? err.stack : '🥞',
   });
 }

@@ -70,27 +70,6 @@ export const lookupAccount = async (
   }
 };
 
-// Old address used by the site before this update. It now gives the same
-// yes or no answer as lookupAccount and nothing else. Remove it once the
-// updated frontend is live.
-export const getUserByEmailData = async (
-  req: Request<{ email: string }, MessageResponse>,
-  res: Response<MessageResponse>,
-  next: NextFunction
-) => {
-  try {
-    const exists = await accountExists(req.params.email);
-    if (exists === null) {
-      return res.status(400).json({ ok: false, message: 'Invalid email parameter' });
-    }
-    return res
-      .status(200)
-      .json({ ok: exists, message: exists ? 'User found' : 'User not found' });
-  } catch (error) {
-    next(error);
-  }
-};
-
 // Profile fields a person may change about themselves. Everything else
 // (role, email, payment plan and expiry, card and subscription codes,
 // verification) is ignored, so nobody can give themselves a paid plan.

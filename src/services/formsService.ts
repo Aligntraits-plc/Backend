@@ -318,3 +318,47 @@ export async function submitPilot(body: unknown): Promise<Result> {
 
   return { status: 201, ok: true, message: 'Pilot request received', data: { id: saved.id } };
 }
+
+/* ---------------- Finance pages: Register interest ----------------
+   The Loans and Income share pages each have a "Register interest" email form. Each type
+   has its own list (financial_interests), so the Loan list in admin Requests holds only
+   people who asked about loans. The general waitlist is no longer written to from here.
+   Same replies as before: 201 saved, 409 already on this list, 400 bad email. The person
+   gets the same confirmation email the waitlist sent. */
+
+export const INTEREST_TYPES = ['loan', 'income_share', 'scholarship', 'investor'] as const;
+export type InterestType = (typeof INTEREST_TYPES)[number];
+
+const interestSchema = z.object({
+  email: z
+    .string({ required_error: 'Enter your email address.' })
+    .transform((v) => v.trim().toLowerCase())
+    .pipe(z.string().email('Enter a valid email address.').max(254)),
+  type: z.enum(INTEREST_TYPES, { errorMap: () => ({ message: 'Unknown interest type.' }) }),
+  source: optionalText(200),
+});
+
+export async function submitInterest(body: unknown) {
+  const parsed = interestSchema.safeParse(body);
+  if (!parsed.success) {
+    const errors = Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? 'form'), i.message]));
+    return { status: 400, ok: false, message: 'Please check the form.', errors };
+  }
+  const { email, type, source } = parsed.data;
+  await ensureFormsTables();
+
+  const existing = await db.financialInterest.findUnique({ where: { email_type: { email, type } }, select: { id: true } });
+  if (existing) return { status: 409, ok: false, message: 'This email is already on this list', data: { id: existing.id } };
+
+  const saved = await db.financialInterest.create({ data: { email, type, source }, select: { id: true, createdAt: true } });
+
+  // Same confirmation the waitlist sent. If it fails, the interest is still saved.
+  try {
+    const host = process.env.BACKEND_URL || 'http://localhost:3000';
+    await sendMail({ recipients: [email], subject: 'You are on the AlignTraits list', templateName: 'waitList', templateInfo: { email, host } });
+  } catch (error) {
+    console.error('Interest confirmation email failed:', error);
+  }
+
+  return { status: 201, ok: true, message: 'Successful', data: saved };
+}

@@ -10,6 +10,7 @@ import MessageResponse from './types/messageResponse';
 import { scheduleClearBulkOperationFailuresJob } from './jobs/clearBulkOperationFailuresJob';
 import { scheduleCommunityReminderJob } from './jobs/communityReminderJob';
 import { ensureRolesTables } from './services/rolesTables';
+import { ensureOneRecordPerStudent } from './services/academicRecordStore';
 
 require('dotenv').config();
 
@@ -40,6 +41,8 @@ scheduleClearBulkOperationFailuresJob();
 scheduleCommunityReminderJob();
 // Make sure the Roles v1 tables and columns exist before the first request needs them.
 ensureRolesTables();
+// One results record per student: merge any duplicates, then forbid new ones.
+ensureOneRecordPerStudent();
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);

@@ -12,7 +12,7 @@ import { Prisma, Roles } from '@prisma/client';
 import { db } from '../config/db';
 import { ensureRolesTables } from './rolesTables';
 import { displayName, fail, ok } from './communityRules';
-import { applySchoolSeat, generateCode } from './schoolCodeService';
+import { applySchoolSeat, generateCode, revokeSchoolCoverage } from './schoolCodeService';
 import { inviteBudgetLeft, noteInviteEmail, sendNotice, siteUrl } from './rolesMail';
 import { studentInsights, topByTier, TIER_LABELS } from './studentInsights';
 import { INDIVIDUAL_MONTHLY_NAIRA } from './monthlyPaymentService';
@@ -578,6 +578,8 @@ export async function portalRemoveStudentService(user: AnyUser, studentId: unkno
   if (!link) return fail(404, 'Student not found in your school.');
   await db.partnerSchoolStudent.update({ where: { userId: link.userId }, data: { removedAt: new Date() } });
   await leaveSchoolChannel(link.userId, school.id);
+  // Removing a student also takes back the school's code from them (see revokeSchoolCoverage).
+  await revokeSchoolCoverage(school.id, link.userId);
   return ok({ id: link.userId }, 'Removed from your school. They can no longer see your school channel.');
 }
 

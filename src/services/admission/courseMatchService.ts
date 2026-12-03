@@ -22,6 +22,7 @@
   already filled are never replaced.
 */
 import { db } from '../../config/db';
+import { myRecord } from '../academicRecordStore';
 import { fail, ok } from '../communityRules';
 import { EXAM_FIELDS_SELECT } from '../studentInsights';
 import { checkCourse, courseRequirements, parseList, type StudentExam } from './admissionRules';
@@ -98,9 +99,10 @@ function yearOneCost(c: CourseRow): number | null {
   return tuition > 0 ? Math.round(tuition + acceptance) : null;
 }
 
-/** The student's real exams from their saved academic records. */
+/** The student's real exams from their one results record. */
 async function realExams(userId: string): Promise<StudentExam[]> {
-  const rows = await db.academicRecord.findMany({ where: { userId } });
+  const one = await myRecord(userId);
+  const rows = one ? [one] : [];
   const exams: StudentExam[] = [];
   for (const r of rows as Record<string, any>[]) {
     for (let i = 1; i <= 10; i++) {

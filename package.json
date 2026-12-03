@@ -12,7 +12,7 @@
     "test": "jest",
     "format": "prettier --write 'src/**/*.{js,ts}'",
     "typecheck": "tsc --noEmit",
-    "postinstall": "npx prisma generate && npx prisma db push --schema prisma/schema.prisma --accept-data-loss || true"
+    "postinstall": "npx prisma generate || true"
   },
   "keywords": [],
   "author": "",

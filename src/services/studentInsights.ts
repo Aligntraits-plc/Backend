@@ -8,6 +8,7 @@
   far their UTME score is from the course cut-off mark. No percentage is invented.
 */
 import { db } from '../config/db';
+import { myRecord } from './academicRecordStore';
 import { courseCutOff } from './admission/admissionRules';
 import { chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf } from './admission/chance';
 import { schoolDataFor } from './admission/admissionDataService';
@@ -91,7 +92,7 @@ export async function studentInsights(userId: string) {
   const [career, eligibility, record] = await Promise.all([
     db.careerResult.findUnique({ where: { userId } }),
     db.eligibilityResult.findFirst({ where: { userId }, orderBy: { updatedAt: 'desc' } }),
-    db.academicRecord.findFirst({ where: { userId } }),
+    myRecord(userId),
   ]);
   const score = utmeScoreOf(record as any);
   const exams = examsOf(record as any);

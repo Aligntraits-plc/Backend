@@ -6,6 +6,7 @@
   changing them here changes the student's matches.
 */
 import { db } from '../config/db';
+import { myRecord } from './academicRecordStore';
 import { ensureSettingsTables } from './settingsTables';
 import { fail, ok } from './communityRules';
 import { NIGERIAN_STATES, normaliseNigerianPhone } from './formsService';
@@ -124,7 +125,7 @@ async function load(userId: string) {
   const [user, settings, record, link] = await Promise.all([
     db.user.findUnique({ where: { id: userId } }),
     db.studentSettings.findUnique({ where: { userId } }),
-    db.academicRecord.findFirst({ where: { userId } }),
+    myRecord(userId),
     db.partnerSchoolStudent.findUnique({ where: { userId }, include: { school: { select: { id: true, name: true, active: true } } } }),
   ]);
   const school = link && !link.removedAt && link.school.active ? { id: link.school.id, name: link.school.name } : null;
@@ -288,7 +289,7 @@ export async function saveStudentAcademicsService(me: AnyUser, body: Record<stri
   if (Object.keys(errors).length) return fail(400, 'Check the highlighted answers.', { fields: errors });
 
   // Write scores and grades into the slots the eligibility check reads. Other exams are left alone.
-  const record = (await db.academicRecord.findFirst({ where: { userId: me.id } })) as Rec;
+  const record = (await myRecord(me.id)) as Rec; // the student's one record (duplicates merged)
   const patch: Record<string, string | null> = {};
   const put = (i: number, type: string | null, subjects: string[], values: string[]) => {
     patch[`ExamCountry${i}`] = type ? 'Nigeria' : null;

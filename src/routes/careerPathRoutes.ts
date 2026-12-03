@@ -1,4 +1,5 @@
 import express from 'express';
+import { rateLimit } from '../middlewares/rateLimit';
 import { loginRequired } from '../middlewares/auth';
 import {
   submitCareerAnswers,
@@ -29,8 +30,11 @@ const router = express.Router();
 
 router.post<{}, WetrocloudResponse>('/answers', submitCareerAnswers);
 
+// Visitors' survey (no login). Limited per address; an email that already has a
+// password must sign in first (see submitAnswersServiceServer).
 router.post<{}, WetrocloudResponse>(
   '/answers/server',
+  rateLimit({ max: 10, minutes: 60, message: 'Too many surveys from this device. Please try again later.' }),
   submitServerCareerAnswers
 );
 

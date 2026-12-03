@@ -1,10 +1,11 @@
 import express, { NextFunction, Request, Response } from 'express';
-import { ambassadorApplication, pilotRequest } from '../controllers/formsController';
+import { ambassadorApplication, financialInterest, pilotRequest } from '../controllers/formsController';
 
 /*
   Public website forms, no login needed:
     POST /api/v1/forms/ambassador
     POST /api/v1/forms/pilot
+    POST /api/v1/forms/interest   { email, type: loan | income_share | scholarship | investor }
 */
 const router = express.Router();
 
@@ -29,5 +30,6 @@ function limit(req: Request, res: Response, next: NextFunction) {
 
 router.post('/ambassador', limit, ambassadorApplication);
 router.post('/pilot', limit, pilotRequest);
+router.post('/interest', limit, financialInterest);
 
 export default router;

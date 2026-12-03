@@ -921,6 +921,21 @@ async function submitAnswersServiceServer(
 ): Promise<WetrocloudResponse> {
   let userId: string | null = null;
 
+  // Security (audit, 16 Nov): this route needs no login, so it must not overwrite the
+  // results of an account someone has set a password for, or a staff account. Those
+  // people sign in and take the survey from their dashboard instead.
+  if (email) {
+    const owner = await getUserByEmail(email);
+    if (owner && (owner.password || owner.role !== Roles.USER)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'LOGIN_REQUIRED',
+        message: 'This email already has an AlignTraits account. Sign in to take the survey from your dashboard.',
+      } as unknown as WetrocloudResponse;
+    }
+  }
+
   // Part 1 of the survey (personality). Checked before anything is saved, so a
   // retake inside 7 days, or a missing answer, changes nothing.
   let personalityResult: PersonalityResult | undefined;

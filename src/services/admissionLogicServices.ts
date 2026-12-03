@@ -2,6 +2,7 @@
 import { Prisma, $Enums } from '@prisma/client';
 import { DefaultArgs } from '@prisma/client/runtime/library';
 import { db } from '../config/db';
+import { examsOf, myRecord, saveExamsMerged } from './academicRecordStore';
 import {
   AcademicRecordData,
   UpdateCourseAdmissionData,
@@ -1211,9 +1212,9 @@ export const createAcademicRecordService = async (data: AcademicRecordData) => {
         : data.ExamType10SubGrades,
     };
 
-    const academicRecord = await db.academicRecord.create({
-      data: processedData,
-    });
+    // One record per student: if the student already has one, these exams are saved into
+    // it (same exam type replaced, other exams kept) instead of creating a second record.
+    const academicRecord = await saveExamsMerged(processedData.userId, examsOf(processedData));
     return {
       ok: true,
       status: 201,
@@ -1233,10 +1234,12 @@ export const createAcademicRecordService = async (data: AcademicRecordData) => {
 
 export const updateAcademicRecordService = async (data: AcademicRecordData) => {
   try {
-    const { id, userId, ...updateData } = data;
-    const existingRecord = await db.academicRecord.findUnique({
-      where: { id },
-    });
+    const { id: askedId, userId, ...updateData } = data;
+    // A page opened before duplicates were merged may still hold a removed record's id:
+    // fall back to the student's one record so their edit still saves.
+    const existingRecord =
+      (await db.academicRecord.findUnique({ where: { id: askedId } })) ?? (await myRecord(userId));
+    const id = existingRecord?.id ?? askedId;
     if (!existingRecord) {
       return {
         ok: false,
@@ -1438,9 +1441,10 @@ export const getAcademicRecordService = async ({
   userId: string;
 }) => {
   try {
-    const academicRecords = await db.academicRecord.findMany({
-      where: { userId },
-    });
+    // The student's one record (any duplicates are merged first), as a list of one so the
+    // reply keeps its old shape.
+    const one = await myRecord(userId);
+    const academicRecords = one ? [one] : [];
 
     if (academicRecords.length === 0) {
       return {
@@ -1639,9 +1643,9 @@ export const addUserRecordByEmailService = async (data: AcademicRecordData) => {
         : data.ExamType10SubGrades,
     };
 
-    const academicRecord = await db.academicRecord.create({
-      data: processedData,
-    });
+    // One record per student: if the student already has one, these exams are saved into
+    // it (same exam type replaced, other exams kept) instead of creating a second record.
+    const academicRecord = await saveExamsMerged(processedData.userId, examsOf(processedData));
     return {
       ok: true,
       status: 201,
