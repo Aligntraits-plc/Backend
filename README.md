@@ -1,39 +1,44 @@
-# AlignTraits backend update, 2 December 2026 (full day)
+# AlignTraits backend update, 3 December 2026
 
-This zip holds every backend change from today, so it replaces the morning zip
-(aligntraits-backend-2026-12-02.zip). Use this one whether or not you pushed the morning one.
-Unzip at the root of the Backend repository (21 files) and push. Push this BEFORE the frontend.
-Nothing to delete. No payment code is changed.
+Replaces every earlier 2 December zip: it holds all backend changes since the code now on
+GitHub. Unzip at the root of the Backend repository (33 files plus docs/) and push.
+Push this BEFORE the frontend. Nothing to delete. Payment code is not changed.
 
 ## What happens at the first start after deploy
-1. One results record per student. Students with two or more academic records are merged
-   into one. Every original row is first copied into a new table, academic_records_merged,
-   so the merge can be checked or undone. Then a unique rule on userId stops duplicates.
-   The server log shows a line like "Results: 3 students had more than one record; 3 merged."
-2. A new table, financial_interests, is created when it is first needed.
+* New tables are created when first needed: financial_interests, referral_partners,
+  partner_referrals, partner_payouts, news_sources, news_items, exam_questions,
+  exam_attempts, exam_seen, school_flags, user_last_seen, app_flags.
+* One results record per student: duplicates are merged (originals copied to
+  academic_records_merged first), then a unique rule stops new duplicates.
+* Once only: 50 starter practice questions (English, Mathematics, Physics, Chemistry,
+  Biology), 4 news sources and 6 real news stories with summaries are added, and the UTME
+  2027 and WASSCE 2027 events get the latest facts. Each runs one time (recorded in app_flags).
+* A minute after start, and every 6 hours, the news sources are fetched. New headlines wait
+  in Admin, Community, News. Set NEWS_FETCH=off on Railway to stop this.
 
-## What changes
-* High scorers always get three courses (morning change).
-* Loans and Income share "Register interest" save to financial_interests with a type.
-  Admin Requests, Loan interest shows loan entries only. Old waitlist emails stay in Waitlist.
-* When a counsellor removes a student ("Not our student?"), the school's code is taken back:
-  the school plan ends and the seat returns to the code. Paid plans are never touched.
-  A removed student can't use that school's code again unless the school adds them back.
-* Security:
-  - The visitor survey (POST /career/answers/server) can't overwrite an account that has a
-    password; it replies LOGIN_REQUIRED. Limited to 10 per device per hour.
-  - POST /users/lookup limited to 20 per device per 10 minutes. GET /users/email/:email removed.
-  - Errors with status 500 reply "Something went wrong on our side"; no stack traces unless
-    NODE_ENV=development.
-  - package.json postinstall no longer runs "prisma db push --accept-data-loss".
+## What's new
+* Referral partners (src/services/partnerService.ts). Link aligntraits.com/p/SLUG. First link
+  wins and never changes; students never see it. 30% of each student's FIRST monthly Local or
+  Global payment, read from the transactions table. Payouts recorded by admins. Monthly
+  statements.
+* Partner school insights (schoolInsightsService.ts): health, alerts, a page per school.
+  Counsellor "last seen" is recorded from today (auth middleware, at most hourly).
+* Education news (newsService.ts): approved sources, admin publishes with a summary.
+* Practice exams (practiceExam/): question bank, shuffled tries, server clock, marking,
+  review, and a what-if on course matches with the practice score (nothing saved).
+* Ambassador flags (schoolFlagService.ts): a school ambassador flags a message's author in
+  the school channel; the counsellor keeps or removes. Only counsellors give school codes.
+* From 2 December: financial interest lists, one results record, school code rule, security
+  batch, high scorer change.
+* All routes are listed at the top of src/routes/growthRoutes.ts.
+
+## Adding practice questions
+docs/practice-questions-template.csv shows the columns. The upload route is
+POST /api/v1/admin/exams/questions (content team; add ?confirm=1 to save). An admin screen for
+it still needs a design: see the review doc.
 
 ## Checks run
-* Type check: no new errors (the 7 older ones in eligibilityServices, schoolmodel and
-  dashboardService are unchanged).
-* Unit tests: course picking 10 of 10, results merge 9 of 9.
-* The merge SQL, archive table and unique rule were run on a local Postgres 16.
-
-## Worth knowing
-* app.ts has `trust proxy` set to true. Rate limits use the visitor's address, which a
-  visitor can fake with that setting. If Railway uses one proxy, set it to 1. I left it,
-  because a wrong value would put every visitor behind one address.
+* Type check: no new errors (the 7 older ones are unchanged).
+* Unit tests: practice exam picking, shuffling and marking, CSV and news feed reading
+  19 of 19; practice score what-if 6 of 6; course picking 10 of 10; results merge 9 of 9.
+* The new tables' SQL ran twice on Postgres 16 with no errors.

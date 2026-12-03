@@ -81,7 +81,7 @@ router.post('/report/feedback/shown', loginRequired, handle((req) => feedbackSho
    GET  /saved-courses         the Admission report: the three saved courses, for the printout
    GET  /predicted             the student's predicted results
    POST /predicted             { classLevel, terms: [t1, t2], subjects: [{ name, t1, t2 }] x 5 } */
-router.get('/courses', loginRequired, handle((req) => myCourseMatchesService(me(req), req.query.career)));
+router.get('/courses', loginRequired, handle((req) => myCourseMatchesService(me(req), req.query.career, req.query.practice)));
 router.get('/results-status', loginRequired, handle((req) => resultsStatusService(me(req))));
 router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesService(me(req))));
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));

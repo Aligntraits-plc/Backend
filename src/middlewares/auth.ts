@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { NextFunction, Request, Response } from 'express';
 import { getUserById } from '../models/userModel';
 import { ADMINS, CONTENT_TEAM, PANEL_STAFF, STAFF_LOGIN, SUPER_ADMINS } from '../services/roles';
+import { noteSeen } from '../services/growthTables';
 
 dotenv.config();
 
@@ -26,6 +27,7 @@ const requireRoles =
       if (!user) return res.status(404).send('User not found');
       if (roles && !roles.includes(user.role)) return res.status(403).send(denied);
       req.user = user; // Set full Prisma User object
+      noteSeen(user.id); // "last seen" for counsellor and school insights (at most hourly)
       next();
     } catch (err) {
       return res.status(400).send('Invalid token');

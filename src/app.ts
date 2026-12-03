@@ -11,6 +11,7 @@ import { scheduleClearBulkOperationFailuresJob } from './jobs/clearBulkOperation
 import { scheduleCommunityReminderJob } from './jobs/communityReminderJob';
 import { ensureRolesTables } from './services/rolesTables';
 import { ensureOneRecordPerStudent } from './services/academicRecordStore';
+import { startNewsSchedule } from './services/newsService';
 
 require('dotenv').config();
 
@@ -43,6 +44,8 @@ scheduleCommunityReminderJob();
 ensureRolesTables();
 // One results record per student: merge any duplicates, then forbid new ones.
 ensureOneRecordPerStudent();
+// Education news: fetch approved sources every 6 hours (admins publish what students see).
+startNewsSchedule();
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);

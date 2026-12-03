@@ -1111,3 +1111,167 @@ model WorkshopInterest {
   @@id([courseSlug, userId])
   @@map("workshop_interest")
 }
+
+/* ---------------- 3 December 2026: growth features ----------------
+   Tables also created by src/services/growthTables.ts (safe to run again). If you edit a
+   model here, edit that SQL too. */
+
+// A referral partner: a person or organisation with their own link (aligntraits.com/p/SLUG).
+// They need an AlignTraits account (email); userId is filled once that account exists.
+model ReferralPartner {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  email       String
+  userId      String?
+  active      Boolean  @default(true)
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([email])
+  @@map("referral_partners")
+}
+
+// A student who signed up through a partner's link. One row per student, for good.
+model PartnerReferral {
+  id        String   @id @default(uuid())
+  partnerId String
+  userId    String   @unique
+  createdAt DateTime @default(now())
+
+  @@index([partnerId])
+  @@map("partner_referrals")
+}
+
+// A payout an admin made by bank transfer and recorded here. No money moves through this.
+model PartnerPayout {
+  id             String   @id @default(uuid())
+  partnerId      String
+  amount         Int // naira
+  paidOn         DateTime
+  reference      String?
+  recordedById   String?
+  recordedByName String?
+  createdAt      DateTime @default(now())
+
+  @@index([partnerId])
+  @@map("partner_payouts")
+}
+
+// Education news: fetched from approved sources, published by an admin with a summary.
+model NewsSource {
+  id        String   @id @default(uuid())
+  name      String
+  feedUrl   String   @unique
+  topic         String    @default("education") // education | careers | tech
+  active        Boolean   @default(true)
+  lastFetchedAt DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+
+  @@map("news_sources")
+}
+
+model NewsItem {
+  id           String    @id @default(uuid())
+  sourceName   String
+  url          String    @unique
+  title        String
+  excerpt      String    @default("") // the source's own teaser, for the admin only
+  summary      String    @default("") // what students read, in AlignTraits' words
+  action       String    @default("") // optional "What to do" line
+  topic        String    @default("education")
+  publishedAt  DateTime? // when the source published it
+  status       String    @default("pending") // pending | published | skipped
+  approvedById String?
+  approvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([status, approvedAt])
+  @@map("news_items")
+}
+
+// Practice exams.
+model ExamQuestion {
+  id            String   @id @default(uuid())
+  exam          String // JAMB | WAEC
+  subject       String
+  topic         String
+  year          Int?
+  difficulty    Int      @default(2) // 1 easy, 2 medium, 3 hard
+  stem          String
+  options       String[]
+  answer        Int // index into options
+  explanation   String   @default("")
+  oftenTested   Boolean  @default(false)
+  source        String   @default("")
+  active        Boolean  @default(true)
+  timesAnswered Int      @default(0)
+  timesCorrect  Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@index([exam, subject, active])
+  @@map("exam_questions")
+}
+
+model ExamAttempt {
+  id          String    @id @default(uuid())
+  userId      String
+  exam        String
+  subjects    String[]
+  mode        String // warmup | prepared | often | exam
+  questionIds String[]
+  optionOrder Json // { [questionId]: number[] } the order the options were shown in
+  answers     Json      @default("{}") // { [questionId]: shown option index }
+  flags       String[]  @default([])
+  startedAt   DateTime  @default(now())
+  endsAt      DateTime?
+  finishedAt  DateTime?
+  score       Int?
+  total       Int
+  result      Json?
+
+  @@index([userId, startedAt])
+  @@map("exam_attempts")
+}
+
+model ExamSeen {
+  userId     String
+  questionId String
+  lastSeenAt DateTime @default(now())
+
+  @@id([userId, questionId])
+  @@map("exam_seen")
+}
+
+// An ambassador flags an account in the school channel as not a student of the school.
+model SchoolFlag {
+  id           String    @id @default(uuid())
+  schoolId     String
+  userId       String // the flagged account
+  flaggedById  String
+  reason       String    @default("")
+  status       String    @default("open") // open | kept | removed
+  resolvedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([schoolId, status])
+  @@map("school_flags")
+}
+
+// When an account last used the site (updated at most once an hour).
+model UserLastSeen {
+  userId String   @id
+  at     DateTime
+
+  @@map("user_last_seen")
+}
+
+// One-time jobs that have run (for example a data update), so they never run twice.
+model AppFlag {
+  key String   @id
+  at  DateTime @default(now())
+
+  @@map("app_flags")
+}

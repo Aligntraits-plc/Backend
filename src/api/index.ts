@@ -27,6 +27,7 @@ import FormsRoutes from '../routes/formsRoutes';
 import SchoolCodeRoutes from '../routes/schoolCodeRoutes';
 import CommunityRoutes from '../routes/communityRoutes';
 import RolesRoutes from '../routes/rolesRoutes';
+import GrowthRoutes from '../routes/growthRoutes';
 
 const router = express.Router();
 
@@ -63,6 +64,8 @@ router.use('/images', BulkImageuploadRoutes);
 router.use('/forms', FormsRoutes);
 router.use('/school-codes', SchoolCodeRoutes);
 router.use('/community', CommunityRoutes);
+// Referral partners, school insights, news, practice exams, ambassador flags (3 Dec 2026)
+router.use('/', GrowthRoutes);
 router.use('/', RolesRoutes);
 
 export default router;

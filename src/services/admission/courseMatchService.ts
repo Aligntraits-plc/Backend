@@ -117,6 +117,35 @@ async function realExams(userId: string): Promise<StudentExam[]> {
 }
 const hasJamb = (exams: StudentExam[]) => exams.some((e) => ['JAMB', 'UTME'].includes(e.examType.toUpperCase()));
 
+/**
+ * "What would this practice score mean?" (practice exams, 3 December 2026). Keeps the
+ * student's JAMB subjects and spreads `total` across them in the same proportions as their
+ * saved scores (evenly if those are missing). Nothing is saved. Returns null without JAMB.
+ */
+export function withPracticeScore(exams: StudentExam[], total: number): StudentExam[] | null {
+  const i = exams.findIndex((e) => ['JAMB', 'UTME'].includes(e.examType.toUpperCase()));
+  if (i < 0 || !Number.isFinite(total) || total < 0 || total > 400) return null;
+  const jamb = exams[i];
+  const now = jamb.grades.map((g) => parseFloat(String(g)));
+  const sum = now.reduce((a, b) => a + (Number.isNaN(b) ? 0 : b), 0);
+  const n = jamb.subjects.length || 4;
+  const raw = jamb.subjects.map((_, k) => (sum > 0 && !Number.isNaN(now[k]) ? (now[k] / sum) * total : total / n));
+  const grades = raw.map((x) => Math.min(100, Math.floor(x)));
+  let left = Math.round(total) - grades.reduce((a, b) => a + b, 0);
+  // Hand out what rounding and the 100 cap left over, to subjects still under 100.
+  while (left > 0 && grades.some((g) => g < 100)) {
+    for (let j = 0; j < grades.length && left > 0; j++) {
+      if (grades[j] < 100) {
+        grades[j]++;
+        left--;
+      }
+    }
+  }
+  const out = [...exams];
+  out[i] = { ...jamb, grades: grades.map(String) };
+  return out;
+}
+
 export type Match = {
   courseId: string;
   title: string;
@@ -261,13 +290,19 @@ export type CourseMatches = {
   savedTiers: Tier[];
 };
 
-async function buildMatches(userId: string, career: string) {
+async function buildMatches(userId: string, career: string, practice?: number | null) {
   const report = await reportForUser(userId);
   if (!report) return { error: fail(404, 'Take the career survey first.', { code: 'NO_REPORT' }) };
   const careers = report.writing.careers.map((c) => c.key);
   if (!careers.includes(career)) return { error: fail(400, 'Pick one of the careers on your report.') };
 
-  const exams = await realExams(userId);
+  let exams = await realExams(userId);
+  if (practice != null) {
+    // A what-if from a practice exam needs the student's real JAMB subjects.
+    const swapped = withPracticeScore(exams, practice);
+    if (!swapped) return { error: fail(409, 'Add your JAMB subjects first, then you can check a practice score.', { code: 'NO_RESULTS' }) };
+    exams = swapped;
+  }
   const predicted = hasJamb(exams) ? null : await getPredicted(userId);
   if (!hasJamb(exams) && !predicted) return { error: fail(409, 'Add your results to see courses for this career.', { code: 'NO_RESULTS' }) };
   // Predicted students keep any real O'level they already added out of it: matches use the predicted set.
@@ -336,9 +371,10 @@ async function fillEmptySlots(userId: string, top: Partial<Record<Tier, Match>>)
 }
 
 /** The student's own course page. */
-export async function myCourseMatchesService(user: { id: string }, career: unknown) {
+export async function myCourseMatchesService(user: { id: string }, career: unknown, practiceRaw?: unknown) {
   const key = typeof career === 'string' ? career : '';
-  const built = await buildMatches(user.id, key);
+  const practice = practiceRaw != null && practiceRaw !== '' ? Math.round(Number(practiceRaw)) : null;
+  const built = await buildMatches(user.id, key, practice != null && Number.isFinite(practice) ? practice : null);
   if (built.error) return built.error;
   const r = built.result!;
   const account = await db.user.findUnique({ where: { id: user.id }, select: { payment_plan: true, payment_plan_expires_at: true } });
@@ -347,8 +383,9 @@ export async function myCourseMatchesService(user: { id: string }, career: unkno
     // Locked: only the tier labels and counts. No course, school or chance leaves the server.
     return ok<CourseMatches>({ ...r, locked: true, counts, top: (['reach', 'realistic', 'safety'] as Tier[]).map((tier) => ({ tier, tierLabel: TIER_LABELS[tier], match: null })), others: [], savedTiers: [] });
   }
-  const savedTiers = await fillEmptySlots(user.id, r.top);
-  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers });
+  // A practice what-if never fills the dashboard's saved courses.
+  const savedTiers = practice != null ? [] : await fillEmptySlots(user.id, r.top);
+  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers, practice: practice ?? null } as CourseMatches);
 }
 
 /** The same page on the parent link: read only, nothing saved. */

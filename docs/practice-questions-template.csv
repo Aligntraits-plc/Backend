@@ -1,0 +1,2 @@
+exam,subject,topic,year,difficulty,question,option_a,option_b,option_c,option_d,answer,explanation,often_tested,source
+JAMB,Biology,Cell biology,,1,"In which part of a cell does most aerobic respiration take place?",Ribosome,Mitochondrion,Golgi body,Nucleus,B,"The mitochondrion releases energy from food by aerobic respiration.",yes,AlignTraits

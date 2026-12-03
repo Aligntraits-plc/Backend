@@ -1,4 +1,5 @@
 import { db } from '../config/db';
+import { runOnce } from './growthTables';
 import { ensureCommunityTables } from './communityTables';
 import {
   REACTIONS,
@@ -55,13 +56,32 @@ const SEED_CHANNELS = [
 /*
   Key dates students should know about, added once when Community has no events yet,
   so Events is never empty on launch. Admins edit them in Admin > Community.
-  Sources (checked 5 November 2026):
+  Sources (checked 5 November 2026, updated 3 December 2026):
   - Admission deadlines: JAMB, reported by BusinessDay on 28 September 2026.
   - 2027 exam windows: the Federal Ministry of Education's proposed harmonised timetable
     (October 2026). JAMB called these dates provisional until each exam body confirms them,
     so the titles say "proposed". Update them when JAMB, NECO and WAEC confirm.
 */
 const wat = (date: string, time: string) => new Date(`${date}T${time}:00+01:00`);
+
+// Latest facts (3 December 2026). JAMB: first session arrival moved to 7:30 a.m. (Legit.ng,
+// 14 September 2026). WAEC: 2027 WASSCE registration for school candidates opened on
+// 17 November 2026, hybrid format (Legit.ng, 18 November 2026).
+const UTME_2027_SUMMARY =
+  "The Federal Ministry of Education's harmonised timetable proposes 15 to 25 March 2027 for the UTME. JAMB says the dates are provisional until confirmed, and registration dates are not out yet. JAMB has moved first-session arrival to 7:30 a.m.; that session runs 8:30 to 10:30 a.m. We'll update this event when JAMB confirms.";
+const UTME_2027_AGENDA = [
+  'Get your NIN ready, you need it to register',
+  'Check the subject combination your course needs',
+  'Watch jamb.gov.ng for the registration dates',
+  'First session? Arrive by 7:30 a.m.',
+];
+const WASSCE_2027_SUMMARY =
+  "Registration for the 2027 WASSCE for school candidates opened on 17 November 2026; your school registers you. The exam is hybrid: objective questions on a computer screen, essays and practicals on paper. The Federal Ministry of Education's harmonised timetable proposes 11 May to 18 June 2027; the dates are provisional until WAEC confirms its timetable.";
+const WASSCE_2027_AGENDA = [
+  'Ask your school to confirm you are registered',
+  'Practise answering objective questions on a screen',
+  'Get the official WAEC timetable when it is released',
+];
 const STARTER_EVENTS = [
   {
     title: 'Private universities admission deadline',
@@ -95,12 +115,8 @@ const STARTER_EVENTS = [
     linkUrl: 'https://www.jamb.gov.ng',
     linkLabel: 'Open jamb.gov.ng',
     summary:
-      "The Federal Ministry of Education's harmonised timetable proposes 15 to 25 March 2027 for the UTME. JAMB says the dates are provisional until confirmed, and registration dates are not out yet. We'll update this event when JAMB confirms.",
-    agenda: [
-      'Get your NIN ready, you need it to register',
-      'Check the subject combination your course needs',
-      'Watch jamb.gov.ng for the registration dates',
-    ],
+      UTME_2027_SUMMARY,
+    agenda: UTME_2027_AGENDA,
   },
   {
     title: 'NECO SSCE 2027 for school candidates (proposed dates)',
@@ -125,8 +141,8 @@ const STARTER_EVENTS = [
     linkUrl: 'https://www.waecnigeria.org',
     linkLabel: 'Open waecnigeria.org',
     summary:
-      "The Federal Ministry of Education's harmonised timetable proposes 11 May to 18 June 2027 for WAEC's WASSCE for school candidates. These dates are provisional until WAEC confirms its timetable.",
-    agenda: ['Confirm your registration with your school', 'Get the official WAEC timetable when it is released'],
+      WASSCE_2027_SUMMARY,
+    agenda: WASSCE_2027_AGENDA,
   },
 ];
 
@@ -142,6 +158,15 @@ export function ensureCommunity(): Promise<void> {
       if (process.env.COMMUNITY_STARTER_EVENTS !== 'off' && (await db.communityEvent.count()) === 0) {
         await db.communityEvent.createMany({ data: STARTER_EVENTS });
       }
+      // Once: bring the existing starter events up to date with the latest facts. Events an
+      // admin renamed are left alone (matched by their original title).
+      await runOnce('events-update-2026-12-03', async () => {
+        await db.communityEvent.updateMany({ where: { title: 'UTME 2027 (proposed dates)' }, data: { summary: UTME_2027_SUMMARY, agenda: UTME_2027_AGENDA } });
+        await db.communityEvent.updateMany({
+          where: { title: 'WASSCE 2027 for school candidates (proposed dates)' },
+          data: { summary: WASSCE_2027_SUMMARY, agenda: WASSCE_2027_AGENDA },
+        });
+      });
     })().catch((error) => {
       prepared = null;
       console.error('Could not prepare Community:', error);
