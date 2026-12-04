@@ -4,17 +4,19 @@ import { ensureGrowthTables, runOnce } from '../growthTables';
 import { fail, ok } from '../communityRules';
 import { isContentTeam } from '../roles';
 import { STARTER_QUESTIONS } from './starterQuestions';
+import { canonicalSubject, subjectsWithCounts } from './subjects';
 
 /*
   Practice exams (approved 3 December 2026). How a try is put together:
 
     1. The student picks the exam (JAMB UTME or WAEC), up to 4 subjects and a mode.
-    2. For each subject we take questions for that exam (or for both exams):
-         warmup    10 easy questions, answer shown after each one, no clock
-         prepared  20 questions, every topic, mixed difficulty
-         often     15 questions from topics that came up in most recent papers
-         exam      the real paper size: JAMB 60 for English and 40 for other subjects,
-                   WAEC 50 per subject
+    2. For each subject we take questions for that exam (or for both exams). Every mode
+       asks for at least 40 a subject (changed on 4 December 2026, from 10, 20 and 15):
+         warmup    40 easier questions, answer shown after each one, no clock
+         prepared  40 questions, every topic, mixed difficulty
+         often     40 questions from topics that came up in most recent papers
+         exam      the real paper size: JAMB 60 for Use of English and 40 for other
+                   subjects (180 for four subjects), WAEC 50 per subject
        Questions the student has not seen come first, picked at random and spread across
        topics; seen ones come last, the least recently seen first.
     3. Question order and option order are shuffled per try. Options like "All of the above"
@@ -40,11 +42,11 @@ export const SECONDS_PER_QUESTION: Record<Exam, number> = { JAMB: 40, WAEC: 60 }
 const GRACE_MS = 2 * 60 * 1000; // answers sent up to 2 minutes late still count (slow networks)
 const MAX_SUBJECTS = 4;
 
+export const MIN_PER_SUBJECT = 40;
+
 export function wanted(exam: Exam, mode: Mode, subject: string) {
-  if (mode === 'warmup') return 10;
-  if (mode === 'prepared') return 20;
-  if (mode === 'often') return 15;
-  if (exam === 'JAMB') return subject === 'English' ? 60 : 40;
+  if (mode !== 'exam') return MIN_PER_SUBJECT;
+  if (exam === 'JAMB') return subject === 'English' ? 60 : MIN_PER_SUBJECT;
   return 50;
 }
 
@@ -164,13 +166,14 @@ async function ensureBank() {
 
 const examFilter = (exam: Exam) => ({ exam: { in: [exam, 'BOTH'] }, active: true });
 
-/** What the setup screen needs: exams, subjects with how many questions each has, modes. */
+/** What the setup screen needs: exams, every subject each exam offers with how many
+    questions the bank has (0 shows as coming soon), and modes. */
 export async function examOptionsService() {
   await ensureBank();
   const out: Record<string, { subject: string; questions: number }[]> = {};
   for (const exam of EXAMS) {
     const rows = await db.examQuestion.groupBy({ by: ['subject'], where: examFilter(exam), _count: { _all: true } });
-    out[exam] = rows.map((r) => ({ subject: r.subject, questions: r._count._all })).sort((a, b) => a.subject.localeCompare(b.subject));
+    out[exam] = subjectsWithCounts(exam, new Map(rows.map((r) => [r.subject, r._count._all])));
   }
   return ok({
     exams: [
@@ -207,7 +210,7 @@ export async function startAttemptService(user: AnyUser, input: Record<string, u
   const picked: QuestionRow[] = [];
   for (const subject of subjects) {
     const pool = (await db.examQuestion.findMany({ where: { ...examFilter(exam), subject } })) as QuestionRow[];
-    if (!pool.length) return fail(400, `We don't have ${subject} questions yet. Pick another subject.`);
+    if (!pool.length) return fail(400, `${subject === 'English' ? 'English' : subject} questions are coming soon. Pick another subject for now.`);
     picked.push(...shuffle(pickQuestions(pool, wanted(exam, mode, subject), mode, seen)));
   }
   const order: Record<string, number[]> = {};
@@ -339,7 +342,7 @@ export async function adminImportQuestionsService(admin: AnyUser, rows: Record<s
   rows.forEach((raw, i) => {
     const row = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.trim().toLowerCase().replace(/\s+/g, '_'), String(v ?? '')]));
     const exam = cell(row, 'exam').toUpperCase() || 'BOTH';
-    const subject = cell(row, 'subject');
+    const subject = canonicalSubject(cell(row, 'subject'));
     const topic = cell(row, 'topic') || 'General';
     const stem = cell(row, 'question', 'stem');
     const options = [cell(row, 'option_a', 'a'), cell(row, 'option_b', 'b'), cell(row, 'option_c', 'c'), cell(row, 'option_d', 'd')].filter(Boolean);
