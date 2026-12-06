@@ -48,6 +48,8 @@ export const staffOrCounsellorLoginRequired = requireRoles(STAFF_LOGIN);
 export const superAdminLoginRequired = requireRoles(SUPER_ADMINS, 'Access denied, not a Super Admin');
 /** School counsellors only (the school portal). */
 export const counsellorLoginRequired = requireRoles(['COUNSELLOR'], 'Access denied, not a school account');
+/** Partner university staff only (the university portal). */
+export const universityLoginRequired = requireRoles(['UNIVERSITY'], 'Access denied, not a university account');
 
 export const preventLoggedUser = (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;

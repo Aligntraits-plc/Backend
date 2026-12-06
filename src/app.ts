@@ -10,6 +10,7 @@ import MessageResponse from './types/messageResponse';
 import { scheduleClearBulkOperationFailuresJob } from './jobs/clearBulkOperationFailuresJob';
 import { scheduleCommunityReminderJob } from './jobs/communityReminderJob';
 import { ensureRolesTables } from './services/rolesTables';
+import { ensureUniversityTables } from './services/university/universityTables';
 import { ensureOneRecordPerStudent } from './services/academicRecordStore';
 import { startNewsSchedule } from './services/newsService';
 
@@ -42,6 +43,7 @@ scheduleClearBulkOperationFailuresJob();
 scheduleCommunityReminderJob();
 // Make sure the Roles v1 tables and columns exist before the first request needs them.
 ensureRolesTables();
+ensureUniversityTables().catch(() => undefined);
 // One results record per student: merge any duplicates, then forbid new ones.
 ensureOneRecordPerStudent();
 // Education news: fetch approved sources every 6 hours (admins publish what students see).

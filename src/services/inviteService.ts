@@ -18,7 +18,7 @@ type Actor = { id: string; role: string; firstname?: string | null };
 
 const INVITE_DAYS = 7;
 const DAY = 24 * 60 * 60 * 1000;
-const ROLES = [...INVITABLE_STAFF, 'COUNSELLOR', 'AMBASSADOR'] as const;
+const ROLES = [...INVITABLE_STAFF, 'COUNSELLOR', 'AMBASSADOR', 'UNIVERSITY'] as const;
 
 const cleanEmail = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 const isEmail = (v: string) => v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
@@ -28,13 +28,15 @@ const findUserByEmail = (email: string) =>
   db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
 
 const mayInvite = (actor: Actor, role: string) =>
-  role === 'COUNSELLOR' || role === 'AMBASSADOR' ? isAdmin(actor) : isSuperAdmin(actor);
+  role === 'COUNSELLOR' || role === 'AMBASSADOR' || role === 'UNIVERSITY' ? isAdmin(actor) : isSuperAdmin(actor);
 
 type InviteRow = {
   id: string;
   email: string;
   role: string;
   partnerSchoolId: string | null;
+  universityId?: string | null;
+  uniRole?: string | null;
   createdAt: Date;
   expiresAt: Date;
   acceptedAt: Date | null;
@@ -52,6 +54,8 @@ function present(r: InviteRow, schoolName?: string | null) {
     roleLabel: roleLabel(r.role),
     schoolId: r.partnerSchoolId,
     schoolName: schoolName ?? null,
+    universityId: r.universityId ?? null,
+    uniRole: r.uniRole ?? null,
     status: statusOf(r),
     createdAt: r.createdAt,
     expiresAt: r.expiresAt,
@@ -78,6 +82,26 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
           `${actor.firstname || 'The AlignTraits team'} has invited you to join ${what}.`,
           'Open the link below to set your name and password. After that you can sign in.',
         ];
+  if (row.role === 'UNIVERSITY') {
+    const uni = schoolName || 'your university';
+    return sendNotice({
+      to: row.email,
+      subject: `You are invited to the AlignTraits university portal for ${uni}`,
+      name: 'there',
+      label: 'Invitation',
+      headline: `University portal for ${uni}`,
+      lines: [
+        `${actor.firstname || 'The AlignTraits team'} has invited you to the AlignTraits university portal for ${uni}.`,
+        'There you list your courses, see students who fit them and reply to the students who apply through Easy apply.',
+      ],
+      stepsTitle: 'To set up your account:',
+      steps: ['Open the link below.', 'Enter your name and choose a password.', 'Sign in at the university portal.'],
+      details: [{ label: 'This link works until', value: row.expiresAt.toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'long', year: 'numeric' }) }],
+      ctaUrl: link,
+      ctaLabel: 'Set up my account',
+      footer: 'If you were not expecting this, you can ignore this email. Nothing happens until the link is opened.',
+    });
+  }
   if (row.role === 'COUNSELLOR') {
     const school = schoolName || 'your school';
     return sendNotice({
@@ -110,6 +134,39 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
     ctaLabel: 'Accept invitation',
     footer: 'If you were not expecting this, you can ignore this email. Nothing happens until the link is opened.',
   });
+}
+
+/* ----------------------------- University staff ----------------------------- */
+
+/**
+ * An invitation to a partner university's portal. The caller has already checked who may
+ * do this (an AlignTraits admin, or the university's own owner for their team).
+ */
+export async function createUniversityInvite(actor: Actor, email: string, university: { id: string; name: string }, uniRole: string) {
+  await ensureRolesTables();
+  const existing = await findUserByEmail(email);
+  if (existing) return fail(409, existing.role === 'USER' ? 'This email already has a student account. Use a work email for the university portal.' : `This email already has an account (${roleLabel(existing.role)}).`);
+  await db.roleInvite.updateMany({ where: { email, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
+  const token = newToken();
+  const row = await db.roleInvite.create({
+    data: { email, role: 'UNIVERSITY', universityId: university.id, uniRole, tokenHash: hashToken(token), invitedById: actor.id, expiresAt: new Date(Date.now() + INVITE_DAYS * DAY) },
+  });
+  const sent = await sendInviteEmail(row, token, university.name, actor);
+  return ok({ ...present(row, university.name), emailSent: sent }, sent ? `Invitation sent to ${email}` : 'Invitation saved, but the email could not be sent. Use "Send again" in a moment.', 201);
+}
+
+/** Send a university invitation again (new link, 7 more days). Same checks as above. */
+export async function resendUniversityInvite(actor: Actor, id: string, universityId: string) {
+  await ensureRolesTables();
+  const row = await db.roleInvite.findUnique({ where: { id } });
+  if (!row || row.role !== 'UNIVERSITY' || row.universityId !== universityId) return fail(404, 'Invitation not found.');
+  if (row.acceptedAt) return fail(409, 'This invitation was already accepted.');
+  const token = newToken();
+  const updated = await db.roleInvite.update({ where: { id }, data: { tokenHash: hashToken(token), expiresAt: new Date(Date.now() + INVITE_DAYS * DAY), revokedAt: null } });
+  const uni = await db.partnerUniversity.findUnique({ where: { id: universityId }, select: { name: true } });
+  const sent = await sendInviteEmail(updated, token, uni?.name ?? null, actor);
+  if (!sent) return fail(502, 'The email could not be sent. Please try again in a moment.');
+  return ok(present(updated, uni?.name), `Invitation sent again to ${updated.email}`);
 }
 
 /* ----------------------------- Admin side ----------------------------- */
@@ -208,7 +265,9 @@ export async function resendInviteService(actor: Actor, id: string) {
   });
   const school = updated.partnerSchoolId
     ? await db.partnerSchool.findUnique({ where: { id: updated.partnerSchoolId }, select: { name: true } })
-    : null;
+    : updated.universityId
+      ? await db.partnerUniversity.findUnique({ where: { id: updated.universityId }, select: { name: true } })
+      : null;
   const sent = await sendInviteEmail(updated, token, school?.name ?? null, actor);
   if (!sent) return fail(502, 'The email could not be sent. Please try again in a moment.');
   return ok(present(updated, school?.name), `Invitation sent again to ${updated.email}`);
@@ -230,7 +289,11 @@ export async function readInviteService(token: unknown) {
   const row = await liveInvite(token);
   if (!row) return fail(404, GONE, { code: 'INVITE_GONE' });
   const [school, user] = await Promise.all([
-    row.partnerSchoolId ? db.partnerSchool.findUnique({ where: { id: row.partnerSchoolId }, select: { name: true } }) : null,
+    row.partnerSchoolId
+      ? db.partnerSchool.findUnique({ where: { id: row.partnerSchoolId }, select: { name: true } })
+      : row.universityId
+        ? db.partnerUniversity.findUnique({ where: { id: row.universityId }, select: { name: true } })
+        : null,
     findUserByEmail(row.email),
   ]);
   return ok({
@@ -307,8 +370,12 @@ export async function acceptInviteService(token: unknown, body: Record<string, u
       await db.partnerSchoolStaff.create({ data: { schoolId: row.partnerSchoolId, userId: user.id } });
       await joinSchoolChannel(user.id, row.partnerSchoolId); // also makes the channel if it is missing
     }
-    // Counsellors have their own sign in page; other staff use the admin one.
-    return ok({ role: row.role, email: user.email, login: row.role === 'COUNSELLOR' ? '/school-portal/login' : '/admin/login' }, 'Your account is ready. Sign in to continue.');
+    if (row.role === 'UNIVERSITY' && row.universityId) {
+      await db.uniStaff.create({ data: { universityId: row.universityId, userId: user.id, role: row.uniRole || 'OFFICER' } });
+    }
+    // Counsellors and university staff have their own sign in pages; other staff use the admin one.
+    const login = row.role === 'COUNSELLOR' ? '/school-portal/login' : row.role === 'UNIVERSITY' ? '/university/login' : '/admin/login';
+    return ok({ role: row.role, email: user.email, login }, 'Your account is ready. Sign in to continue.');
   } catch (error) {
     // Give the link back if the account could not be made.
     await db.roleInvite.update({ where: { id: row.id }, data: { acceptedAt: null } }).catch(() => undefined);

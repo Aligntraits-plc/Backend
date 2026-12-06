@@ -134,6 +134,10 @@ const STATEMENTS = [
     CONSTRAINT "role_invites_pkey" PRIMARY KEY ("id")
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "role_invites_tokenHash_key" ON "role_invites"("tokenHash")`,
+  // University partner invitations (5 December 2026).
+  `ALTER TYPE "Roles" ADD VALUE IF NOT EXISTS 'UNIVERSITY'`,
+  `ALTER TABLE "role_invites" ADD COLUMN IF NOT EXISTS "universityId" TEXT`,
+  `ALTER TABLE "role_invites" ADD COLUMN IF NOT EXISTS "uniRole" TEXT`,
   `CREATE INDEX IF NOT EXISTS "role_invites_email_idx" ON "role_invites"("email")`,
 
   `CREATE TABLE IF NOT EXISTS "ambassador_profiles" (

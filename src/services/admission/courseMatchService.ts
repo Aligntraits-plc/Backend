@@ -17,6 +17,8 @@
        plan instead of a fake match.
 
   Course matches need a subscription. Without one, only counts go to the browser.
+  Partner universities (5 December 2026): see ../university/studentSide.ts. Subscribed
+  students only; never on the parent link or a practice what-if.
   The first time a student sees their matches, the three top picks fill any EMPTY
   Reach, Realistic match and Safety net slots on the dashboard; slots the student
   already filled are never replaced.
@@ -31,6 +33,7 @@ import { rankingOf, schoolDataFor } from './admissionDataService';
 import { getPredicted, predictedExamsFor, predictedUtmeGeneral } from './predictedResults';
 import { reportForUser } from '../careerReport/careerReportService';
 import { careerLabel } from '../careerReport/reportWriter';
+import { partnerPicks, type PartnerTag } from '../university/studentSide';
 
 /* Career -> words that appear in course titles (and category names). */
 const CAREER_COURSES: Record<string, string[]> = {
@@ -168,6 +171,7 @@ export type Match = {
   fromCareer: string | null; // set when the course came from a related career
   ambitious?: boolean;
   rankOrder: number;
+  partner?: PartnerTag; // a live partner university course (5 December 2026): always labelled
 };
 
 /**
@@ -288,6 +292,10 @@ export type CourseMatches = {
   top: { tier: Tier; tierLabel: string; match: Match | null; plan?: typeof SAFE_PLAN }[];
   others: Match[];
   savedTiers: Tier[];
+  /** Partner universities the student fits, up to one per tier, after the top three. */
+  partners?: (Match & { partner: PartnerTag })[];
+  /** The student's yearly budget, when they set one (Financing). */
+  budget?: number | null;
 };
 
 async function buildMatches(userId: string, career: string, practice?: number | null) {
@@ -345,6 +353,7 @@ async function buildMatches(userId: string, career: string, practice?: number | 
       top,
       others,
     },
+    all: [...primary, ...related],
   };
 }
 
@@ -383,9 +392,23 @@ export async function myCourseMatchesService(user: { id: string }, career: unkno
     // Locked: only the tier labels and counts. No course, school or chance leaves the server.
     return ok<CourseMatches>({ ...r, locked: true, counts, top: (['reach', 'realistic', 'safety'] as Tier[]).map((tier) => ({ tier, tierLabel: TIER_LABELS[tier], match: null })), others: [], savedTiers: [] });
   }
-  // A practice what-if never fills the dashboard's saved courses.
+  // A practice what-if never fills the dashboard's saved courses, and shows no partner courses.
   const savedTiers = practice != null ? [] : await fillEmptySlots(user.id, r.top);
-  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers, practice: practice ?? null } as CourseMatches);
+  let partners: (Match & { partner: PartnerTag })[] = [];
+  let budget: number | null = null;
+  if (practice == null) {
+    const topIds = new Set(Object.values(r.top).filter(Boolean).map((m) => m!.courseId));
+    const picked = await partnerPicks(user.id, built.all!, topIds).catch((error) => {
+      console.error('Partner courses could not be added:', error);
+      return null;
+    });
+    if (picked) {
+      for (const m of [...Object.values(r.top), ...r.others]) if (m && picked.tags.has(m.courseId)) m.partner = picked.tags.get(m.courseId);
+      partners = picked.row;
+      budget = picked.budget;
+    }
+  }
+  return ok<CourseMatches>({ ...r, locked: false, counts, top: tierList(r.top), savedTiers, partners, budget, practice: practice ?? null } as CourseMatches);
 }
 
 /** The same page on the parent link: read only, nothing saved. */

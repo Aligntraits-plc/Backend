@@ -31,7 +31,7 @@ dotenv.config();
 // nobody can flood a student's inbox or guess codes at scale.
 const EMAILS_PER_HOUR = 5;
 
-const STAFF_ROLES = ['ADMIN', 'SUPER_ADMIN', 'CONTENT_MANAGER', 'ANALYST', 'COUNSELLOR'];
+const STAFF_ROLES = ['ADMIN', 'SUPER_ADMIN', 'CONTENT_MANAGER', 'ANALYST', 'COUNSELLOR', 'UNIVERSITY'];
 
 // Emails are stored exactly as people typed them, so only trim spaces here.
 const normaliseEmail = (value: unknown) =>

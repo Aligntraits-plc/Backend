@@ -16,6 +16,7 @@ enum Roles {
   CONTENT_MANAGER
   ANALYST // no longer offered for new accounts
   COUNSELLOR // staff of a partner secondary school; uses the school portal only
+  UNIVERSITY // staff of a partner university; uses the university portal only
 }
 
 enum Gender {
@@ -915,8 +916,10 @@ model SchoolSeatPurchase {
 model RoleInvite {
   id              String    @id @default(uuid())
   email           String
-  role            String // SUPER_ADMIN | ADMIN | CONTENT_MANAGER | COUNSELLOR | AMBASSADOR
+  role            String // SUPER_ADMIN | ADMIN | CONTENT_MANAGER | COUNSELLOR | AMBASSADOR | UNIVERSITY
   partnerSchoolId String?
+  universityId    String? // UNIVERSITY invites: the partner university
+  uniRole         String? // UNIVERSITY invites: OWNER | OFFICER | VIEWER
   tokenHash       String    @unique
   invitedById     String?
   createdAt       DateTime  @default(now())
@@ -1274,4 +1277,152 @@ model AppFlag {
   at  DateTime @default(now())
 
   @@map("app_flags")
+}
+
+/* ---------------- University partners (5 December 2026) ----------------
+   A partner university pays to be shown to students who fit its courses. Its staff use
+   the university portal (/university). Times are timestamps. The SQL safety net is in
+   src/services/university/universityTables.ts: edit both together. */
+
+model PartnerUniversity {
+  id            String    @id @default(uuid())
+  name          String    @unique
+  schoolId      String?   @unique // the university in the course catalogue (School.id)
+  state         String?
+  contactEmail  String?
+  status        String    @default("ACTIVE") // ACTIVE | PAUSED | ARCHIVED (set by AlignTraits)
+  pausedReason  String?
+  agreementAt   DateTime? // data agreement accepted by the owner
+  agreementById String?
+  createdById   String?
+  createdAt     DateTime  @default(now())
+
+  @@map("partner_universities")
+}
+
+model UniStaff {
+  id           String   @id @default(uuid())
+  universityId String
+  userId       String   @unique
+  role         String   @default("OFFICER") // OWNER | OFFICER | VIEWER
+  createdAt    DateTime @default(now())
+
+  @@index([universityId])
+  @@map("uni_staff")
+}
+
+model UniPlan {
+  id           String    @id @default(uuid())
+  universityId String
+  plan         String // PILOT | GROWTH | PARTNER
+  quota        Int
+  priceNaira   Int
+  courseLimit  Int? // null = all courses
+  status       String    @default("REQUESTED") // REQUESTED | ACTIVE | ENDED | CANCELLED
+  startsAt     DateTime?
+  endsAt       DateTime?
+  reference    String? // bank transfer reference recorded by AlignTraits
+  requestedById String?
+  activatedById String?
+  createdAt    DateTime  @default(now())
+
+  @@index([universityId])
+  @@map("uni_plans")
+}
+
+model UniCourse {
+  id             String    @id @default(uuid())
+  universityId   String
+  courseId       String? // the catalogue course it is shown as (set by AlignTraits when approving)
+  title          String
+  faculty        String    @default("")
+  lengthYears    Int?
+  closesOn       String? // YYYY-MM-DD
+  cutOff         Int?
+  jambSubjects   String    @default("[]") // JSON list
+  olevelSubjects String    @default("[]") // JSON list
+  tuition        Int?
+  otherFees      Int?
+  hostel         Int?
+  status         String    @default("DRAFT") // DRAFT | IN_REVIEW | LIVE | REJECTED | PAUSED
+  pending        Boolean   @default(false) // a LIVE course with changes waiting for AlignTraits to check
+  reviewNote     String?
+  submittedAt    DateTime?
+  reviewedAt     DateTime?
+  reviewedById   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@index([universityId])
+  @@index([courseId])
+  @@map("uni_courses")
+}
+
+model UniOffer {
+  userId      String
+  uniCourseId String
+  tier        String
+  offeredAt   DateTime @default(now())
+
+  @@id([userId, uniCourseId])
+  @@map("uni_offers")
+}
+
+model UniRecommendation {
+  id           String   @id @default(uuid())
+  universityId String
+  uniCourseId  String
+  planId       String
+  userId       String
+  tier         String
+  email        String
+  state        String?
+  score        Int?
+  shownAt      DateTime @default(now())
+
+  @@unique([uniCourseId, userId, planId])
+  @@index([universityId, shownAt])
+  @@map("uni_recommendations")
+}
+
+model UniApplication {
+  id              String    @id @default(uuid())
+  universityId    String
+  uniCourseId     String
+  userId          String
+  status          String    @default("NEW") // NEW | CONTACTED | OFFERED | NOT_SUITABLE | WITHDRAWN
+  snapshot        String // JSON: what the student agreed to share, as it was when they applied
+  shareReport     Boolean   @default(false)
+  consentAt       DateTime
+  notes           String    @default("")
+  firstOpenedAt   DateTime?
+  contactedAt     DateTime?
+  statusChangedAt DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([uniCourseId, userId])
+  @@index([universityId, status])
+  @@index([userId])
+  @@map("uni_applications")
+}
+
+model UniProfileView {
+  id            String   @id @default(uuid())
+  applicationId String
+  universityId  String
+  viewerId      String
+  at            DateTime @default(now())
+
+  @@index([universityId, at])
+  @@index([applicationId])
+  @@map("uni_profile_views")
+}
+
+model UniCourseOpen {
+  userId      String
+  uniCourseId String
+  at          DateTime @default(now())
+
+  @@id([userId, uniCourseId])
+  @@map("uni_course_opens")
 }
