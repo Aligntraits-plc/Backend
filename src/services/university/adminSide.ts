@@ -123,14 +123,16 @@ export async function adminCreateUniversityService(actor: Actor, body: Record<st
 
 /** Catalogue universities to link a partner to (name search). */
 export async function adminCatalogueSchoolsService(query: Record<string, unknown>) {
+  await ensureUniversityTables();
   const q = text(query?.q, 80);
-  const rows = await db.school.findMany({
-    where: q ? { name: { contains: q, mode: 'insensitive' } } : {},
-    select: { id: true, name: true, region: true, schoolType: true },
-    orderBy: { name: 'asc' },
-    take: 20,
-  });
-  return ok(rows);
+  const where = q ? { name: { contains: q, mode: 'insensitive' as const } } : {};
+  const [rows, total, taken] = await Promise.all([
+    db.school.findMany({ where, select: { id: true, name: true, region: true, schoolType: true }, orderBy: { name: 'asc' }, take: 50 }),
+    db.school.count({ where }),
+    db.partnerUniversity.findMany({ where: { schoolId: { not: null } }, select: { schoolId: true } }),
+  ]);
+  const partner = new Set(taken.map((t) => t.schoolId));
+  return ok({ rows: rows.map((r) => ({ ...r, partner: partner.has(r.id) })), total });
 }
 
 export async function adminUniversityDetailService(id: string) {
