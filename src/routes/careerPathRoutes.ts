@@ -17,7 +17,7 @@ import {
   feedbackShownService,
 } from '../services/careerReport/careerReportService';
 import { myCourseMatchesService, resultsStatusService, mySavedCoursesService } from '../services/admission/courseMatchService';
-import { myPredictedService, savePredictedService } from '../services/admission/predictedResults';
+import { deletePredictedService, myPredictedService, savePredictedService } from '../services/admission/predictedResults';
 // import MessageResponse from '../types/messageResponse';
 interface WetrocloudResponse {
   career_path?: string;
@@ -80,11 +80,13 @@ router.post('/report/feedback/shown', loginRequired, handle((req) => feedbackSho
    GET  /results-status        { mode: 'real' | 'predicted' | null }
    GET  /saved-courses         the Admission report: the three saved courses, for the printout
    GET  /predicted             the student's predicted results
-   POST /predicted             { classLevel, terms: [t1, t2], subjects: [{ name, t1, t2 }] x 5 } */
+   POST /predicted             { classLevel, terms: [t1, t2], subjects: [{ name, t1, t2 }] x 5 }
+   DELETE /predicted           remove them (Settings, 8 December 2026) */
 router.get('/courses', loginRequired, handle((req) => myCourseMatchesService(me(req), req.query.career, req.query.practice)));
 router.get('/results-status', loginRequired, handle((req) => resultsStatusService(me(req))));
 router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesService(me(req))));
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));
 router.post('/predicted', loginRequired, handle((req) => savePredictedService(me(req), req.body || {})));
+router.delete('/predicted', loginRequired, handle((req) => deletePredictedService(me(req))));
 
 export default router;

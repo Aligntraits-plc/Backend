@@ -318,3 +318,39 @@ export async function saveStudentAcademicsService(me: AnyUser, body: Record<stri
   const fresh = await getStudentSettingsService(me);
   return { ...fresh, message: 'Academic records saved. Your matches use these from now on.' };
 }
+
+/**
+ * The details around a student's results that the results editor doesn't hold (8 December 2026,
+ * Settings, Academic records): JAMB year, O'level year and Direct Entry. Only the fields sent are
+ * changed; null clears one (a removed JAMB result clears its year). The results themselves are
+ * saved through the academic record, as on the course page.
+ */
+export async function saveAcademicDetailsService(me: AnyUser, body: Record<string, unknown>) {
+  await ensureSettingsTables();
+  const errors: Record<string, string> = {};
+  const thisYear = new Date().getFullYear();
+  const data: Record<string, unknown> = {};
+  const year = (key: 'utmeYear' | 'olevelYear') => {
+    if (!(key in (body || {}))) return;
+    const v = body[key];
+    if (v === null || v === '') return void (data[key] = null);
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1990 || n > thisYear + 1) errors[key] = 'Choose a year.';
+    else data[key] = n;
+  };
+  year('utmeYear');
+  year('olevelYear');
+  if ('directEntry' in (body || {})) {
+    const de = (body.directEntry as any) || {};
+    const on = de.on === true;
+    const type = on ? text(de.type, 20) : '';
+    if (on && !DIRECT_ENTRY_TYPES.includes(type)) errors.directEntry = 'Choose your qualification from the list.';
+    data.directEntry = on;
+    data.directEntryType = on ? type : null;
+  }
+  if (Object.keys(errors).length) return fail(400, Object.values(errors)[0], { fields: errors });
+  if (!Object.keys(data).length) return fail(400, 'Nothing to save.');
+  await db.studentSettings.upsert({ where: { userId: me.id }, update: data, create: { userId: me.id, ...data } });
+  const fresh = await getStudentSettingsService(me);
+  return { ...fresh, message: 'Saved' };
+}

@@ -5,7 +5,7 @@ import {
   loginRequired,
   adminContCrtorLoginRequired,
 } from '../middlewares/auth';
-import { getStudentSettingsService, saveStudentAcademicsService, saveStudentProfileService } from '../services/studentSettingsService';
+import { getStudentSettingsService, saveAcademicDetailsService, saveStudentAcademicsService, saveStudentProfileService } from '../services/studentSettingsService';
 import { adminListScholarshipsService, adminSaveScholarshipService, followScholarshipService, getFinanceService, saveFinanceService } from '../services/financeService';
 import { getWorkshopService, listWorkshopsService, notifyWorkshopService, workshopInterestService } from '../services/workshopService';
 import { handle, me } from './handle';
@@ -192,6 +192,8 @@ router.get('/student/parent-link', loginRequired, handle((req) => parentLinkServ
 router.get('/student/settings', loginRequired, handle((req) => getStudentSettingsService(me(req))));
 router.put('/student/settings/profile', loginRequired, handle((req) => saveStudentProfileService(me(req), req.body || {})));
 router.put('/student/settings/academics', loginRequired, handle((req) => saveStudentAcademicsService(me(req), req.body || {})));
+// JAMB year, O'level year and Direct Entry only (8 December 2026).
+router.patch('/student/settings/academic-details', loginRequired, handle((req) => saveAcademicDetailsService(me(req), req.body || {})));
 
 /* ---------- Student: Financing ---------- */
 router.get('/student/finance', loginRequired, handle((req) => getFinanceService(me(req))));

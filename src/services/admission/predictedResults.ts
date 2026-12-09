@@ -103,6 +103,13 @@ export async function getPredicted(userId: string): Promise<Predicted | null> {
   }
 }
 
+/** Removes the student's predicted results (Settings, Academic records, 8 December 2026). */
+export async function deletePredictedService(user: { id: string }) {
+  await ensurePredictedTables();
+  await db.$executeRawUnsafe(`DELETE FROM "predicted_results" WHERE "userId" = $1`, user.id);
+  return ok(null, 'Predicted results removed.');
+}
+
 export async function myPredictedService(user: { id: string }) {
   const p = await getPredicted(user.id);
   return ok(p ? { ...p, utme: predictedUtmeGeneral(p.subjects) } : null);
