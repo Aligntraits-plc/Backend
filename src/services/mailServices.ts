@@ -130,33 +130,32 @@ export const sendMail = async ({
 //   }
 // };
 
+/**
+ * The sign up email: a 6 digit code the student types on the sign up page (8 Dec 2026).
+ * The code is in the subject so it shows in the phone's notification.
+ */
 export const sendConfirmationEmail = async ({
   name,
   email,
   otp,
+  minutes,
 }: {
   name: string;
   email: string;
   otp: string;
+  minutes: number;
 }) => {
   try {
-    // const host = process.env.WEBSITE_URL || process.env.BACKEND_URL || 'http://localhost:3000';
-    const url = new URL('/email-verify', process.env.WEBSITE_URL);
-    // const url = new URL('/api/v1/auth/verification', process.env.BACKEND_URL);
-
-    url.searchParams.append('email', email);
-    url.searchParams.append('token', otp ?? '');
-
     return await sendMail({
       recipients: [email],
-      subject: 'Welcome to AlignTraits! Verify Your Email',
+      subject: `Your AlignTraits code: ${otp}`,
       templateName: 'welcomeEmail',
       templateInfo: {
-        name,
+        name: name || '',
         email,
-        url: url.toString(),
+        code: otp,
+        minutes,
         host: process.env.BACKEND_URL || 'http://localhost:3000',
-        // host,
       },
     });
   } catch (e) {

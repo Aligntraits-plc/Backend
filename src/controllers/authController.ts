@@ -14,6 +14,8 @@ import {
   updateAdminProfileService,
   addPasswordAfterEligibiltyService,
   sendSetupLinkService,
+  verifyEmailCodeService,
+  resendEmailCodeService,
 } from '../services/authService';
 import {
   getAdminDataService,
@@ -97,6 +99,25 @@ const validateToken = async (
     const result = await validateTokenService(
       req.query as { email: string; token: string }
     );
+    res.status(result.status).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Sign up email code (8 Dec 2026).
+const verifyEmailCode = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await verifyEmailCodeService(req.body || {});
+    res.status(result.status).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const resendEmailCode = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await resendEmailCodeService(req.body || {});
     res.status(result.status).json(result);
   } catch (error) {
     next(error);
@@ -196,6 +217,8 @@ const sendSetupLink = async (
 };
 
 export = {
+  verifyEmailCode,
+  resendEmailCode,
   login,
   register,
   validateToken,

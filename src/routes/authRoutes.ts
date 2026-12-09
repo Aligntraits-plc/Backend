@@ -9,7 +9,8 @@ import {
 import authController from '../controllers/authController';
 import MessageResponse from '../types/messageResponse';
 import { NextFunction, Request, Response } from 'express';
-import passport from 'passport'; // Add Passport import for Google OAuth
+import passport from 'passport';
+import { rateLimit } from '../middlewares/rateLimit'; // Add Passport import for Google OAuth
 
 const router = express.Router();
 
@@ -52,6 +53,22 @@ router.get<{}, MessageResponse>(
   '/verification',
   preventLoggedUser,
   authController.validateToken
+);
+
+// Sign up: the 6 digit code from the email. A right code verifies the email and signs in.
+router.post<{}, MessageResponse>(
+  '/verify-email-code',
+  preventLoggedUser,
+  rateLimit({ max: 30, minutes: 10 }),
+  authController.verifyEmailCode
+);
+
+// Sign up: send a new code (Resend OTP). At most one a minute and 5 an hour per email.
+router.post<{}, MessageResponse>(
+  '/resend-email-code',
+  preventLoggedUser,
+  rateLimit({ max: 20, minutes: 10 }),
+  authController.resendEmailCode
 );
 
 router.put<{}, MessageResponse>(

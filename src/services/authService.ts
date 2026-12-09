@@ -267,15 +267,16 @@ const loginService = async ({
 
     // Only someone who knows the password learns that the email is unverified.
     if (!user.emailVerified) {
-      await emailVerificationService(user.email); // Resend the verification email
+      await emailVerificationService(user.email); // Send a new code
       return {
         ok: false,
         status: 403,
+        code: 'EMAIL_NOT_VERIFIED',
         message: 'Login failed',
         errors: [
           {
             message:
-              "Your email is not verified yet. We have sent you a new link.",
+              "Your email is not verified yet. We have sent you a new code.",
           },
         ],
       };
@@ -335,7 +336,8 @@ const registerService = async ({
       },
     });
 
-    // send verification email
+    // send the first code (counts towards the resend limits)
+    mayResendCode(newUser.email);
     const response = await emailVerificationService(newUser.email);
 
     return {
@@ -393,8 +395,13 @@ const validateTokenService = async ({
       };
     }
 
+    // Codes are 6 digits now, so this old link route shares the 5 wrong tries limit.
+    if ((codeTries.get(codeKey(email)) || 0) >= CODE_TRIES) {
+      return { ok: false, status: 429, message: 'Validation failed', errors: [{ message: 'Too many wrong codes. Please ask for a new one.' }] };
+    }
     const isMatch = await bcrypt.compare(token.toString(), tokenRecord.otp);
     if (!isMatch) {
+      codeTries.set(codeKey(email), (codeTries.get(codeKey(email)) || 0) + 1);
       return {
         ok: false,
         status: 400,
@@ -609,18 +616,42 @@ const resetPasswordService = async ({
   }
 };
 
+/*
+  Email codes for sign up (8 Dec 2026). The student types a 6 digit code on the sign up page.
+  A code lasts 10 minutes. After 5 wrong tries the code stops working and the student asks for
+  a new one. New codes: at most one a minute and 5 an hour per email. Counters live in memory,
+  so a restart resets them (the code itself still expires on time).
+*/
+const CODE_MINUTES = 10;
+const CODE_TRIES = 5;
+const CODE_GAP_MS = 60 * 1000;
+const CODES_PER_HOUR = 5;
+const codeTries = new Map<string, number>();
+const codeSends = new Map<string, number[]>();
+const codeKey = (email: string) => email.trim().toLowerCase();
+const newEmailCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+
+/** Whether a new code may be sent now; records the send when it may. */
+const mayResendCode = (email: string) => {
+  const now = Date.now();
+  const sends = (codeSends.get(codeKey(email)) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (sends.length && now - sends[sends.length - 1] < CODE_GAP_MS) return 'wait';
+  if (sends.length >= CODES_PER_HOUR) return 'hour';
+  sends.push(now);
+  codeSends.set(codeKey(email), sends);
+  return 'ok';
+};
+
 const emailVerificationService = async (email: string) => {
   try {
-    console.log('starting...');
     const existingUser = await getUserByEmail(email);
     if (!existingUser) return null;
 
     const existingToken = await getEmailVerificationTokenByEmail(email);
 
-    // Generate and hash the OTP
-    const otp = generateOTP(12);
-    const expirationTime = new Date(Date.now() + 7 * 60 * 1000); // 7 minutes from creation
-
+    // A new 6 digit code, stored hashed. Never log the code itself.
+    const otp = newEmailCode();
+    const expirationTime = new Date(Date.now() + CODE_MINUTES * 60 * 1000);
     const encryptedToken = await bcrypt.hash(otp, 10);
 
     const savedToken = await saveEmailVerificationToken({
@@ -629,27 +660,84 @@ const emailVerificationService = async (email: string) => {
       email,
       expirationTime,
     });
+    codeTries.delete(codeKey(email));
 
-    // Never log the code itself: anyone who can read the logs could use it.
     const emailRes = await sendConfirmationEmail({
       name: existingUser.firstname,
       email: existingUser.email,
       otp,
+      minutes: CODE_MINUTES,
     });
 
     return {
-      // ok: true,
       ok: emailRes.ok,
-      // status: 200,
       status: emailRes.status,
       didEmailSend: emailRes.ok,
-      data: { otp, token: { ...savedToken } },
+      data: { token: { id: savedToken.id, expiresAt: savedToken.expiresAt } },
       message: emailRes.message,
       error: emailRes.error,
     };
   } catch (e) {
     throw e;
   }
+};
+
+const WRONG_CODE = 'That code is not correct. Check the email and try again.';
+
+/** Checks the 6 digit code. A right code verifies the email and signs the student in. */
+const verifyEmailCodeService = async (body: { email?: unknown; code?: unknown }) => {
+  const email = normaliseEmail(body?.email);
+  const code = typeof body?.code === 'string' || typeof body?.code === 'number' ? String(body.code).replace(/\s/g, '') : '';
+  if (!looksLikeEmail(email) || !/^\d{6}$/.test(code)) {
+    return { ok: false, status: 400, code: 'BAD_CODE', message: 'Enter the 6 digit code from the email.', errors: [{ message: 'Enter the 6 digit code from the email.' }] };
+  }
+  const user = await getUserByEmail(email);
+  // No account: the same reply as a wrong code, so this can't be used to find accounts.
+  if (!user) return { ok: false, status: 400, code: 'WRONG_CODE', message: WRONG_CODE, errors: [{ message: WRONG_CODE }] };
+  if (user.emailVerified) {
+    const msg = 'Your email is already verified. Please log in.';
+    return { ok: false, status: 400, code: 'ALREADY_VERIFIED', message: msg, errors: [{ message: msg }] };
+  }
+  const tries = codeTries.get(codeKey(email)) || 0;
+  if (tries >= CODE_TRIES) {
+    const msg = 'Too many wrong codes. Tap Resend OTP for a new one.';
+    return { ok: false, status: 429, code: 'TOO_MANY_TRIES', message: msg, errors: [{ message: msg }] };
+  }
+  const record = await getEmailVerificationTokenByEmail(email); // unexpired codes only
+  if (!record) {
+    const msg = 'This code has expired. Tap Resend OTP for a new one.';
+    return { ok: false, status: 400, code: 'EXPIRED', message: msg, errors: [{ message: msg }] };
+  }
+  if (!(await bcrypt.compare(code, record.otp))) {
+    codeTries.set(codeKey(email), tries + 1);
+    return { ok: false, status: 400, code: 'WRONG_CODE', message: WRONG_CODE, errors: [{ message: WRONG_CODE }] };
+  }
+  codeTries.delete(codeKey(email));
+  await updateUser(user.id, { emailVerified: new Date(), lastLoginAt: new Date() });
+  await deleteEmailVerificationToken(email);
+  await clearFailures(email);
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET as string, { expiresIn: '30d' });
+  return { ok: true, status: 200, message: 'Email verified', data: { token } };
+};
+
+/** Sends a new code. The reply never says whether the email has an account. */
+const resendEmailCodeService = async (body: { email?: unknown }) => {
+  const email = normaliseEmail(body?.email);
+  if (!looksLikeEmail(email)) {
+    return { ok: false, status: 400, message: 'Enter a valid email address.', errors: [{ message: 'Enter a valid email address.' }] };
+  }
+  const allowed = mayResendCode(email);
+  if (allowed === 'wait') {
+    const msg = 'Please wait a minute before asking for a new code.';
+    return { ok: false, status: 429, message: msg, errors: [{ message: msg }] };
+  }
+  if (allowed === 'hour') {
+    const msg = 'Too many codes asked for. Please try again in an hour.';
+    return { ok: false, status: 429, message: msg, errors: [{ message: msg }] };
+  }
+  const user = await getUserByEmail(email);
+  if (user && !user.emailVerified) await emailVerificationService(user.email);
+  return { ok: true, status: 200, message: 'If this email is waiting to be verified, we have sent a new code.' };
 };
 
 const profileSchema = z.object({
@@ -1034,6 +1122,8 @@ export {
   requestResetService,
   resetPasswordService,
   emailVerificationService,
+  verifyEmailCodeService,
+  resendEmailCodeService,
   // admin auth service
   loginAdminService,
   registerAdminService,
