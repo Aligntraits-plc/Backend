@@ -68,6 +68,26 @@ const STATEMENTS = [
     "userId" TEXT NOT NULL, "questionId" TEXT NOT NULL, "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "exam_seen_pkey" PRIMARY KEY ("userId", "questionId"))`,
 
+  // Quiz bank and repeat rules (13 December 2026)
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "code" TEXT`,
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "section" TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "objective" TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "trap" TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "passage" TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE "exam_questions" ADD COLUMN IF NOT EXISTS "picks" INTEGER[] NOT NULL DEFAULT ARRAY[0,0,0,0]`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "exam_questions_code_key" ON "exam_questions"("code")`,
+  `CREATE INDEX IF NOT EXISTS "exam_questions_subject_active_idx" ON "exam_questions"("subject", "active")`,
+  `ALTER TABLE "exam_attempts" ADD COLUMN IF NOT EXISTS "repeats" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`,
+  `ALTER TABLE "exam_attempts" ADD COLUMN IF NOT EXISTS "plan" JSONB`,
+  `ALTER TABLE "exam_seen" ADD COLUMN IF NOT EXISTS "missed" BOOLEAN NOT NULL DEFAULT false`,
+  `CREATE TABLE IF NOT EXISTS "exam_reports" (
+    "id" TEXT NOT NULL, "questionId" TEXT NOT NULL, "userId" TEXT NOT NULL, "attemptId" TEXT,
+    "reason" TEXT NOT NULL, "note" TEXT NOT NULL DEFAULT '', "status" TEXT NOT NULL DEFAULT 'open',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "closedAt" TIMESTAMP(3), "closedById" TEXT,
+    CONSTRAINT "exam_reports_pkey" PRIMARY KEY ("id"))`,
+  `CREATE INDEX IF NOT EXISTS "exam_reports_status_createdAt_idx" ON "exam_reports"("status", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "exam_reports_questionId_status_idx" ON "exam_reports"("questionId", "status")`,
+
   `CREATE TABLE IF NOT EXISTS "school_flags" (
     "id" TEXT NOT NULL, "schoolId" TEXT NOT NULL, "userId" TEXT NOT NULL, "flaggedById" TEXT NOT NULL,
     "reason" TEXT NOT NULL DEFAULT '', "status" TEXT NOT NULL DEFAULT 'open', "resolvedById" TEXT, "resolvedAt" TIMESTAMP(3),

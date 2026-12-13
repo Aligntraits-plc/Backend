@@ -1,193 +1,108 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { db } from '../../config/db';
 import { ensureGrowthTables, runOnce } from '../growthTables';
 import { fail, ok } from '../communityRules';
-import { isContentTeam } from '../roles';
-import { STARTER_QUESTIONS } from './starterQuestions';
-import { canonicalSubject, subjectsWithCounts } from './subjects';
+import { subjectsWithCounts } from './subjects';
+import { mark, orderForTry, optionOrder, pickQuestions, shuffle, weakAreas, type Focus, type Marked, type Seen } from './quizLogic';
 
 /*
-  Practice exams (approved 3 December 2026). How a try is put together:
+  Practice exams, reworked as the Quiz (approved 12 and 13 December 2026).
 
-    1. The student picks the exam (JAMB UTME or WAEC), up to 4 subjects and a mode.
-    2. For each subject we take questions for that exam (or for both exams). Every mode
-       asks for at least 40 a subject (changed on 4 December 2026, from 10, 20 and 15):
-         warmup    40 easier questions, answer shown after each one, no clock
-         prepared  40 questions, every topic, mixed difficulty
-         often     40 questions from topics that came up in most recent papers
-         exam      the real paper size: JAMB 60 for Use of English and 40 for other
-                   subjects (180 for four subjects), WAEC 50 per subject
-       Questions the student has not seen come first, picked at random and spread across
-       topics; seen ones come last, the least recently seen first.
-    3. Question order and option order are shuffled per try. Options like "All of the above"
-       stay last.
-    4. Time: 40 seconds a question for JAMB (180 questions in 2 hours), 60 for WAEC. The
-       clock is the server's: endsAt is fixed when the try starts, so a refresh never resets it.
-    5. Marking: per subject, then a practice score on JAMB's 400 scale (100 per subject).
-       This is practice only, never a prediction.
-    6. Review shows the student's choice and the right answer with the explanation.
+    1. The student picks up to 4 subjects and a mode. There is no exam choice: every
+       question is written to the JAMB UTME syllabus, and the clock is JAMB's, 40 seconds
+       a question.
+    2. Modes, per subject:
+         warmup    30 questions, easier first, answer shown after each one, no clock
+         practice  50 questions, every topic, mixed difficulty
+         weak      15 questions, only from the student's weak topics (up to 5 topics)
+         exam      40 questions, 60 for Use of English
+    3. No repeats until the student has seen every question in the subject (see quizLogic.ts).
+       A question counts as seen when the try starts.
+    4. Results: by subject, by section, and topics to work on from the last 3 tries of each
+       subject, each with the syllabus objective to study. Review shows the working and the
+       common trap. Students can report a problem with a question.
+    5. A weak topics try shows, per topic, how the student did last time and now.
 
-  If the bank holds fewer questions than a mode wants, the try uses what there is and the
-  setup screen says how many.
+  Tries made before 13 December 2026 (modes prepared and often, exam WAEC) still open.
 */
 
 type AnyUser = { id: string; role: string };
 
-export const EXAMS = ['JAMB', 'WAEC'] as const;
-export const MODES = ['warmup', 'prepared', 'often', 'exam'] as const;
-type Exam = (typeof EXAMS)[number];
+export const MODES = ['warmup', 'practice', 'weak', 'exam'] as const;
 type Mode = (typeof MODES)[number];
+const OLD_MODES: Record<string, Mode> = { prepared: 'practice', often: 'practice' };
 
-export const SECONDS_PER_QUESTION: Record<Exam, number> = { JAMB: 40, WAEC: 60 };
+export const SECONDS_PER_QUESTION = 40; // JAMB: 180 questions in 2 hours
 const GRACE_MS = 2 * 60 * 1000; // answers sent up to 2 minutes late still count (slow networks)
 const MAX_SUBJECTS = 4;
+const MAX_WEAK_TOPICS = 5;
+export const MIN_PER_SUBJECT = 15; // a subject with fewer questions shows as coming soon
 
-export const MIN_PER_SUBJECT = 40;
-
-export function wanted(exam: Exam, mode: Mode, subject: string) {
-  if (mode !== 'exam') return MIN_PER_SUBJECT;
-  if (exam === 'JAMB') return subject === 'English' ? 60 : MIN_PER_SUBJECT;
-  return 50;
-}
-
-/* ----------------------------- Pure helpers (tested) ----------------------------- */
-
-/** Fisher-Yates with an injectable random function. */
-export function shuffle<T>(xs: T[], rand: () => number = Math.random): T[] {
-  const a = [...xs];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-const STAYS_LAST = /^(all|none|both|neither) (of the above|of these|a and b|of them)|^all of the above|^none of the above/i;
-
-/** A shown order of option indexes; "All of the above" style options keep their place at the end. */
-export function optionOrder(options: string[], rand: () => number = Math.random): number[] {
-  const idx = options.map((_, i) => i);
-  const fixed = idx.filter((i) => STAYS_LAST.test(options[i].trim()));
-  const free = idx.filter((i) => !fixed.includes(i));
-  return [...shuffle(free, rand), ...fixed];
-}
-
-type Pickable = { id: string; topic: string; difficulty: number; oftenTested: boolean };
-
-/**
- * Picks up to `count` questions: unseen first (random, spread across topics by taking one
- * topic at a time), then seen ones, the least recently seen first.
- */
-export function pickQuestions<T extends Pickable>(pool: T[], count: number, mode: Mode, seen: Map<string, number>, rand: () => number = Math.random): T[] {
-  let candidates = pool;
-  if (mode === 'warmup') {
-    const easy = pool.filter((q) => q.difficulty === 1);
-    candidates = easy.length >= count ? easy : [...easy, ...pool.filter((q) => q.difficulty === 2), ...pool.filter((q) => q.difficulty >= 3)];
-  } else if (mode === 'often') {
-    const often = pool.filter((q) => q.oftenTested);
-    candidates = often.length >= count ? often : [...often, ...pool.filter((q) => !q.oftenTested)];
-  }
-  const unseen = shuffle(candidates.filter((q) => !seen.has(q.id)), rand);
-  const old = candidates.filter((q) => seen.has(q.id)).sort((a, b) => (seen.get(a.id) ?? 0) - (seen.get(b.id) ?? 0));
-
-  // Spread unseen questions across topics: round robin over topics.
-  const byTopic = new Map<string, T[]>();
-  for (const q of unseen) byTopic.set(q.topic, [...(byTopic.get(q.topic) ?? []), q]);
-  const spread: T[] = [];
-  const topics = shuffle([...byTopic.keys()], rand);
-  while (spread.length < unseen.length) {
-    for (const t of topics) {
-      const next = byTopic.get(t)?.shift();
-      if (next) spread.push(next);
-    }
-  }
-  const out: T[] = [];
-  const used = new Set<string>();
-  for (const q of [...spread, ...old]) {
-    if (out.length >= count) break;
-    if (used.has(q.id)) continue;
-    used.add(q.id);
-    out.push(q);
-  }
-  return out;
-}
-
-/** Marks a try. answers: question id -> shown option index; order: question id -> shown order. */
-export function mark(
-  questions: { id: string; subject: string; topic: string; answer: number }[],
-  answers: Record<string, number>,
-  order: Record<string, number[]>
-) {
-  const subjects = new Map<string, { correct: number; total: number }>();
-  const topics = new Map<string, { subject: string; topic: string; correct: number; total: number }>();
-  let correct = 0;
-  const right = new Set<string>();
-  for (const q of questions) {
-    const shown = answers[q.id];
-    const isRight = typeof shown === 'number' && order[q.id]?.[shown] === q.answer;
-    if (isRight) {
-      correct++;
-      right.add(q.id);
-    }
-    const s = subjects.get(q.subject) ?? { correct: 0, total: 0 };
-    s.total++;
-    if (isRight) s.correct++;
-    subjects.set(q.subject, s);
-    const key = `${q.subject}|${q.topic}`;
-    const t = topics.get(key) ?? { subject: q.subject, topic: q.topic, correct: 0, total: 0 };
-    t.total++;
-    if (isRight) t.correct++;
-    topics.set(key, t);
-  }
-  const perSubject = [...subjects.entries()].map(([subject, v]) => ({ subject, ...v, score100: v.total ? Math.round((v.correct / v.total) * 100) : 0 }));
-  // JAMB scale: 100 per subject. With fewer than 4 subjects the scale is 100 × subjects.
-  const practiceScore = perSubject.reduce((a, s) => a + s.score100, 0);
-  const weakTopics = [...topics.values()]
-    .filter((t) => t.total >= 2 || t.correct === 0)
-    .sort((a, b) => a.correct / a.total - b.correct / b.total || b.total - a.total)
-    .filter((t) => t.correct < t.total)
-    .slice(0, 3);
-  return { correct, total: questions.length, perSubject, practiceScore, scaleMax: perSubject.length * 100, weakTopics, right };
+export function wanted(mode: Mode, subject: string) {
+  if (mode === 'warmup') return 30;
+  if (mode === 'practice') return 50;
+  if (mode === 'weak') return 15;
+  return subject === 'English' ? 60 : 40;
 }
 
 /* ----------------------------- Bank ----------------------------- */
 
+type BankRow = {
+  code: string;
+  subject: string;
+  section: string;
+  topic: string;
+  objective: string;
+  difficulty: number;
+  passage: string;
+  stem: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+  trap: string;
+};
+
+const BANK_FILE = path.join(__dirname, 'bank', 'questionBank-2026-12-13.json');
+export const BANK_SOURCE = 'AlignTraits question bank, 13 Dec 2026';
+
 let bankReady = false;
-async function ensureBank() {
+export async function ensureBank() {
   await ensureGrowthTables();
   if (bankReady) return;
-  await runOnce('exam-starter-questions-2026-12-03', async () => {
-    await db.examQuestion.createMany({
-      data: STARTER_QUESTIONS.map((q) => ({ ...q, options: [...q.options], exam: 'BOTH', source: 'AlignTraits starter set', oftenTested: !!q.oftenTested })),
-    });
+  // 6,250 questions, 250 in each of the 25 JAMB subjects. Loaded once; edits made in the
+  // admin Quiz section are kept. The 3 December starter set is hidden (no sections or traps).
+  await runOnce('quiz-bank-2026-12-13', async () => {
+    const rows = JSON.parse(fs.readFileSync(BANK_FILE, 'utf8')) as BankRow[];
+    for (let i = 0; i < rows.length; i += 500) {
+      await db.examQuestion.createMany({
+        data: rows.slice(i, i + 500).map((q) => ({ id: crypto.randomUUID(), exam: 'BOTH', source: BANK_SOURCE, oftenTested: false, ...q })),
+        skipDuplicates: true,
+      });
+    }
+    await db.examQuestion.updateMany({ where: { source: 'AlignTraits starter set' }, data: { active: false } });
   });
   bankReady = true;
 }
 
-const examFilter = (exam: Exam) => ({ exam: { in: [exam, 'BOTH'] }, active: true });
+/* ----------------------------- Recent answers ----------------------------- */
 
-/** What the setup screen needs: exams, every subject each exam offers with how many
-    questions the bank has (0 shows as coming soon), and modes. */
-export async function examOptionsService() {
-  await ensureBank();
-  const out: Record<string, { subject: string; questions: number }[]> = {};
-  for (const exam of EXAMS) {
-    const rows = await db.examQuestion.groupBy({ by: ['subject'], where: examFilter(exam), _count: { _all: true } });
-    out[exam] = subjectsWithCounts(exam, new Map(rows.map((r) => [r.subject, r._count._all])));
-  }
-  return ok({
-    exams: [
-      { value: 'JAMB', label: 'JAMB UTME', maxSubjects: MAX_SUBJECTS, secondsPerQuestion: SECONDS_PER_QUESTION.JAMB },
-      { value: 'WAEC', label: 'WAEC', maxSubjects: MAX_SUBJECTS, secondsPerQuestion: SECONDS_PER_QUESTION.WAEC },
-    ],
-    subjects: out,
-    modes: MODES.map((m) => ({ value: m, perSubject: { JAMB: wanted('JAMB', m, 'Physics'), WAEC: wanted('WAEC', m, 'Physics'), englishJamb: wanted('JAMB', m, 'English') } })),
-  });
-}
-
-/* ----------------------------- Tries ----------------------------- */
-
-type QuestionRow = { id: string; subject: string; topic: string; stem: string; options: string[]; answer: number; explanation: string; difficulty: number; oftenTested: boolean };
+type QuestionRow = {
+  id: string;
+  code: string | null;
+  subject: string;
+  section: string;
+  topic: string;
+  objective: string;
+  stem: string;
+  passage: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+  trap: string;
+  difficulty: number;
+};
 
 async function questionsFor(ids: string[]): Promise<QuestionRow[]> {
   const rows = (await db.examQuestion.findMany({ where: { id: { in: ids } } })) as QuestionRow[];
@@ -195,35 +110,137 @@ async function questionsFor(ids: string[]): Promise<QuestionRow[]> {
   return ids.map((id) => byId.get(id)).filter(Boolean) as QuestionRow[];
 }
 
+/** Marked answers from the student's last 3 finished tries of each subject asked for. */
+async function recentMarked(userId: string, subjects: string[], perSubject = 3): Promise<Map<string, Marked[]>> {
+  const out = new Map<string, Marked[]>(subjects.map((s) => [s, []]));
+  if (!subjects.length) return out;
+  const tries = await db.examAttempt.findMany({
+    where: { userId, finishedAt: { not: null }, subjects: { hasSome: subjects } },
+    orderBy: { finishedAt: 'desc' },
+    take: 40,
+    select: { questionIds: true, answers: true, optionOrder: true, subjects: true },
+  });
+  const counted = new Map<string, number>();
+  const use: typeof tries = [];
+  for (const t of tries) {
+    const wantedHere = t.subjects.filter((s) => out.has(s) && (counted.get(s) ?? 0) < perSubject);
+    if (!wantedHere.length) continue;
+    wantedHere.forEach((s) => counted.set(s, (counted.get(s) ?? 0) + 1));
+    use.push({ ...t, subjects: wantedHere });
+  }
+  const qs = await questionsFor([...new Set(use.flatMap((t) => t.questionIds))]);
+  const byId = new Map(qs.map((q) => [q.id, q]));
+  for (const t of use) {
+    const own = t.questionIds.map((id) => byId.get(id)).filter((q): q is QuestionRow => !!q && t.subjects.includes(q.subject));
+    const m = mark(own, t.answers as Record<string, number>, t.optionOrder as Record<string, number[]>);
+    for (const it of m.items) out.get(it.subject)?.push(it);
+  }
+  return out;
+}
+
+async function weakFor(userId: string, subjects: string[]) {
+  const marked = await recentMarked(userId, subjects);
+  return new Map(subjects.map((s) => [s, weakAreas(marked.get(s) ?? [], 99)]));
+}
+
+/* ----------------------------- Setup ----------------------------- */
+
+/** What the setup screen needs: every subject with its question count and how many the
+    student has not seen, the modes, and the student's weak topics per subject. */
+export async function examOptionsService(user: AnyUser) {
+  await ensureBank();
+  const rows = await db.examQuestion.groupBy({ by: ['subject'], where: { active: true }, _count: { _all: true } });
+  const seenRows: { subject: string; n: bigint }[] = await db.$queryRaw`
+    SELECT q."subject" AS subject, COUNT(*)::bigint AS n FROM "exam_seen" s JOIN "exam_questions" q ON q."id" = s."questionId"
+    WHERE s."userId" = ${user.id} AND q."active" = true GROUP BY q."subject"`;
+  const seen = new Map(seenRows.map((r) => [r.subject, Number(r.n)]));
+  const subjects = subjectsWithCounts('JAMB', new Map(rows.map((r) => [r.subject, r._count._all]))).map((s) => ({
+    ...s,
+    questions: s.questions >= MIN_PER_SUBJECT ? s.questions : 0,
+    unseen: Math.max(0, s.questions - (seen.get(s.subject) ?? 0)),
+  }));
+  const live = subjects.filter((s) => s.questions > 0).map((s) => s.subject);
+  const weak = await weakFor(user.id, live);
+  return ok({
+    maxSubjects: MAX_SUBJECTS,
+    secondsPerQuestion: SECONDS_PER_QUESTION,
+    subjects,
+    modes: MODES.map((m) => ({ value: m, perSubject: wanted(m, 'Physics'), english: wanted(m, 'English') })),
+    weak: Object.fromEntries([...weak.entries()].filter(([, v]) => v.length).map(([k, v]) => [k, v.map(({ topic, section, level, correct, total }) => ({ topic, section, level, correct, total }))])),
+  });
+}
+
+/* ----------------------------- Tries ----------------------------- */
+
 export async function startAttemptService(user: AnyUser, input: Record<string, unknown>) {
   await ensureBank();
-  const exam = String(input?.exam ?? '').toUpperCase() as Exam;
-  const mode = String(input?.mode ?? '') as Mode;
-  const subjects = Array.isArray(input?.subjects) ? [...new Set((input.subjects as unknown[]).map((s) => String(s).trim()).filter(Boolean))] : [];
-  if (!EXAMS.includes(exam)) return fail(400, 'Pick an exam.');
+  const raw = String(input?.mode ?? '');
+  const mode = (OLD_MODES[raw] ?? raw) as Mode;
+  let subjects = Array.isArray(input?.subjects) ? [...new Set((input.subjects as unknown[]).map((s) => String(s).trim()).filter(Boolean))] : [];
   if (!MODES.includes(mode)) return fail(400, 'Pick a mode.');
   if (!subjects.length) return fail(400, 'Pick at least one subject.');
   if (subjects.length > MAX_SUBJECTS) return fail(400, `Pick up to ${MAX_SUBJECTS} subjects.`);
 
-  const seenRows = await db.examSeen.findMany({ where: { userId: user.id }, select: { questionId: true, lastSeenAt: true } });
-  const seen = new Map(seenRows.map((r) => [r.questionId, r.lastSeenAt.getTime()]));
+  // Weak topics: the 5 weakest across the chosen subjects; subjects with none drop out.
+  let focus: (Focus & { correct: number; total: number })[] = [];
+  if (mode === 'weak') {
+    const weak = await weakFor(user.id, subjects);
+    focus = [...weak.values()]
+      .flat()
+      .sort((a, b) => a.correct / a.total - b.correct / b.total || b.total - a.total)
+      .slice(0, MAX_WEAK_TOPICS)
+      .map(({ subject, section, topic, level, correct, total }) => ({ subject, section, topic, level, correct, total }));
+    if (!focus.length) return fail(400, 'No topics to work on yet in these subjects. Finish a Practice or Exam try first.');
+    subjects = subjects.filter((s) => focus.some((f) => f.subject === s));
+  }
+
+  const seenRows = await db.examSeen.findMany({ where: { userId: user.id }, select: { questionId: true, lastSeenAt: true, missed: true } });
+  const seen = new Map<string, Seen>(seenRows.map((r) => [r.questionId, { at: r.lastSeenAt.getTime(), missed: r.missed }]));
   const picked: QuestionRow[] = [];
+  const repeats: string[] = [];
   for (const subject of subjects) {
-    const pool = (await db.examQuestion.findMany({ where: { ...examFilter(exam), subject } })) as QuestionRow[];
-    if (!pool.length) return fail(400, `${subject === 'English' ? 'English' : subject} questions are coming soon. Pick another subject for now.`);
-    picked.push(...shuffle(pickQuestions(pool, wanted(exam, mode, subject), mode, seen)));
+    const pool = (await db.examQuestion.findMany({ where: { subject, active: true } })) as QuestionRow[];
+    if (pool.length < MIN_PER_SUBJECT) return fail(400, `${subject === 'English' ? 'Use of English' : subject} questions are coming soon. Pick another subject for now.`);
+    const got = pickQuestions(pool, wanted(mode, subject), mode, seen, Math.random, focus.filter((f) => f.subject === subject));
+    picked.push(...orderForTry(got.picked));
+    repeats.push(...got.repeats);
   }
   const order: Record<string, number[]> = {};
   for (const q of picked) order[q.id] = optionOrder(q.options);
   const now = Date.now();
-  const endsAt = mode === 'warmup' ? null : new Date(now + picked.length * SECONDS_PER_QUESTION[exam] * 1000);
+  const endsAt = mode === 'warmup' ? null : new Date(now + picked.length * SECONDS_PER_QUESTION * 1000);
   const attempt = await db.examAttempt.create({
-    data: { id: crypto.randomUUID(), userId: user.id, exam, subjects, mode, questionIds: picked.map((q) => q.id), optionOrder: order, total: picked.length, endsAt },
+    data: {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      exam: 'JAMB',
+      subjects,
+      mode,
+      questionIds: picked.map((q) => q.id),
+      optionOrder: order,
+      total: picked.length,
+      endsAt,
+      repeats,
+      ...(mode === 'weak' ? { plan: { topics: focus } } : {}),
+    },
   });
+  // Seen as soon as they are shown.
+  const ids = picked.map((q) => q.id);
+  await db.examSeen.createMany({ data: ids.map((questionId) => ({ userId: user.id, questionId, lastSeenAt: new Date(now) })), skipDuplicates: true });
+  await db.examSeen.updateMany({ where: { userId: user.id, questionId: { in: ids } }, data: { lastSeenAt: new Date(now) } });
   return ok({ id: attempt.id });
 }
 
-const presentQuestion = (q: QuestionRow, order: number[]) => ({ id: q.id, subject: q.subject, topic: q.topic, stem: q.stem, options: order.map((i) => q.options[i]) });
+const presentQuestion = (q: QuestionRow, order: number[], repeats: string[]) => ({
+  id: q.id,
+  subject: q.subject,
+  section: q.section,
+  topic: q.topic,
+  stem: q.stem,
+  passage: q.passage || '',
+  options: order.map((i) => q.options[i]),
+  missedBefore: repeats.includes(q.id),
+});
 
 async function ownAttempt(user: AnyUser, id: string) {
   const a = await db.examAttempt.findUnique({ where: { id } });
@@ -240,22 +257,29 @@ export async function getAttemptService(user: AnyUser, id: string) {
   const fresh = (await db.examAttempt.findUnique({ where: { id } }))!;
   const order = fresh.optionOrder as Record<string, number[]>;
   const qs = await questionsFor(fresh.questionIds);
+  const repeats = fresh.repeats ?? [];
   const base = { id: fresh.id, exam: fresh.exam, mode: fresh.mode, subjects: fresh.subjects, total: fresh.total, startedAt: fresh.startedAt, endsAt: fresh.endsAt, serverNow: new Date() };
   if (!fresh.finishedAt) {
-    return ok({ ...base, status: 'running', questions: qs.map((q) => presentQuestion(q, order[q.id])), answers: fresh.answers, flags: fresh.flags });
+    return ok({ ...base, status: 'running', questions: qs.map((q) => presentQuestion(q, order[q.id], repeats)), answers: fresh.answers, flags: fresh.flags });
   }
   const answers = fresh.answers as Record<string, number>;
+  const reported = new Set(
+    (await db.examReport.findMany({ where: { userId: user.id, questionId: { in: fresh.questionIds } }, select: { questionId: true } })).map((r) => r.questionId)
+  );
   return ok({
     ...base,
     status: 'finished',
     finishedAt: fresh.finishedAt,
     result: fresh.result,
     questions: qs.map((q) => ({
-      ...presentQuestion(q, order[q.id]),
+      ...presentQuestion(q, order[q.id], repeats),
       chosen: typeof answers[q.id] === 'number' ? answers[q.id] : null,
       correct: order[q.id].indexOf(q.answer),
       explanation: q.explanation,
+      trap: q.trap || '',
+      objective: q.objective || '',
       flagged: fresh.flags.includes(q.id),
+      reported: reported.has(q.id),
     })),
   });
 }
@@ -293,6 +317,8 @@ export async function checkAnswerService(user: AnyUser, id: string, input: Recor
   return ok({ correct: order.indexOf(q.answer), explanation: q.explanation });
 }
 
+type PlanTopic = Focus & { correct: number; total: number };
+
 async function finish(id: string) {
   const a = await db.examAttempt.findUnique({ where: { id } });
   if (!a || a.finishedAt) return a;
@@ -300,17 +326,52 @@ async function finish(id: string) {
   const answers = a.answers as Record<string, number>;
   const order = a.optionOrder as Record<string, number[]>;
   const m = mark(qs, answers, order);
-  const usedSeconds = Math.round(((a.endsAt && Date.now() > a.endsAt.getTime() ? a.endsAt.getTime() : Date.now()) - a.startedAt.getTime()) / 1000);
-  const result = { correct: m.correct, total: m.total, perSubject: m.perSubject, practiceScore: m.practiceScore, scaleMax: m.scaleMax, weakTopics: m.weakTopics, usedSeconds };
-  await db.examAttempt.update({ where: { id }, data: { finishedAt: new Date(), score: m.correct, result } });
-  // Remember what was seen, and how each question did (used later to tune difficulty).
-  const now = new Date();
-  for (const q of qs) {
-    await db.examSeen.upsert({ where: { userId_questionId: { userId: a.userId, questionId: q.id } }, update: { lastSeenAt: now }, create: { userId: a.userId, questionId: q.id, lastSeenAt: now } });
-    if (typeof answers[q.id] === 'number') {
-      await db.examQuestion.update({ where: { id: q.id }, data: { timesAnswered: { increment: 1 }, ...(m.right.has(q.id) ? { timesCorrect: { increment: 1 } } : {}) } });
-    }
-  }
+  const end = a.endsAt && Date.now() > a.endsAt.getTime() ? a.endsAt.getTime() : Date.now();
+  const usedSeconds = Math.round((end - a.startedAt.getTime()) / 1000);
+  // Last time and now, per weak topic (weak topics tries only).
+  const plan = (a.plan as { topics?: PlanTopic[] } | null)?.topics ?? [];
+  const drill = plan.map((t) => {
+    const here = m.items.filter((it) => it.subject === t.subject && it.section === t.section && (t.level === 'section' || it.topic === t.topic));
+    const now = { correct: here.filter((h) => h.right).length, total: here.length };
+    const better = now.total > 0 && now.correct / now.total > t.correct / t.total;
+    return { subject: t.subject, section: t.section, topic: t.topic, level: t.level, before: { correct: t.correct, total: t.total }, now, better };
+  });
+
+  // Topics to work on: the last 3 tries of each subject, this one included.
+  const earlier = await recentMarked(a.userId, a.subjects, 2);
+  const topicsToWork = weakAreas([...[...earlier.values()].flat(), ...m.items], MAX_WEAK_TOPICS);
+  const result = {
+    correct: m.correct,
+    total: m.total,
+    perSubject: m.perSubject,
+    perSection: m.perSection,
+    practiceScore: m.practiceScore,
+    scaleMax: m.scaleMax,
+    weakTopics: topicsToWork,
+    topicsToWork,
+    usedSeconds,
+    ...(drill.length ? { drill } : {}),
+  };
+  // Only one finish marks the try, even if two arrive at once.
+  const claimed = await db.examAttempt.updateMany({ where: { id, finishedAt: null }, data: { finishedAt: new Date(end), score: m.correct, result } });
+  if (!claimed.count) return a;
+
+  // How each question did, and what the student missed (missed ones come back first).
+  const right = m.items.filter((i) => i.right).map((i) => i.id);
+  const wrong = m.items.filter((i) => !i.right).map((i) => i.id);
+  await db.examSeen.createMany({ data: a.questionIds.map((questionId) => ({ userId: a.userId, questionId, lastSeenAt: a.startedAt })), skipDuplicates: true });
+  if (right.length) await db.examSeen.updateMany({ where: { userId: a.userId, questionId: { in: right } }, data: { missed: false } });
+  if (wrong.length) await db.examSeen.updateMany({ where: { userId: a.userId, questionId: { in: wrong } }, data: { missed: true } });
+  const updates = qs
+    .filter((q) => typeof answers[q.id] === 'number' && typeof order[q.id]?.[answers[q.id]] === 'number')
+    .map((q) => {
+      const original = order[q.id][answers[q.id]] + 1; // Postgres arrays count from 1
+      const isRight = right.includes(q.id) ? 1 : 0;
+      return db.$executeRaw`UPDATE "exam_questions" SET "timesAnswered" = "timesAnswered" + 1, "timesCorrect" = "timesCorrect" + ${isRight},
+        "picks"[${original}] = COALESCE("picks"[${original}], 0) + 1 WHERE "id" = ${q.id}`;
+    });
+  for (let i = 0; i < updates.length; i += 50) await db.$transaction(updates.slice(i, i + 50));
+
   return a;
 }
 
@@ -321,57 +382,27 @@ export async function finishAttemptService(user: AnyUser, id: string) {
   return getAttemptService(user, id);
 }
 
-/* ----------------------------- Admin: add questions ----------------------------- */
+/* ----------------------------- Report a problem ----------------------------- */
 
-const cell = (row: Record<string, string>, ...keys: string[]) => {
-  for (const k of keys) if (row[k] != null && String(row[k]).trim() !== '') return String(row[k]).trim();
-  return '';
+export const REPORT_REASONS: Record<string, string> = {
+  wrong_answer: 'The marked answer is wrong',
+  unclear: 'The question is unclear',
+  typo: "There's a spelling or typing mistake",
+  other: 'Something else',
 };
 
-/**
- * Adds questions from rows (already parsed from CSV by the route). Columns:
- * exam (JAMB, WAEC or BOTH), subject, topic, year, difficulty (1 to 3), question,
- * option_a, option_b, option_c, option_d, answer (A to D), explanation, often_tested (yes/no).
- * With confirm=false it only checks and reports.
- */
-export async function adminImportQuestionsService(admin: AnyUser, rows: Record<string, string>[], confirm: boolean) {
+export async function reportQuestionService(user: AnyUser, questionId: string, input: Record<string, unknown>) {
   await ensureBank();
-  if (!isContentTeam(admin)) return fail(403, 'Only the content team can add questions.');
-  const good: any[] = [];
-  const problems: { row: number; message: string }[] = [];
-  rows.forEach((raw, i) => {
-    const row = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.trim().toLowerCase().replace(/\s+/g, '_'), String(v ?? '')]));
-    const exam = cell(row, 'exam').toUpperCase() || 'BOTH';
-    const subject = canonicalSubject(cell(row, 'subject'));
-    const topic = cell(row, 'topic') || 'General';
-    const stem = cell(row, 'question', 'stem');
-    const options = [cell(row, 'option_a', 'a'), cell(row, 'option_b', 'b'), cell(row, 'option_c', 'c'), cell(row, 'option_d', 'd')].filter(Boolean);
-    const letter = cell(row, 'answer').toUpperCase();
-    const answer = 'ABCD'.indexOf(letter);
-    const difficulty = Math.min(3, Math.max(1, Number(cell(row, 'difficulty')) || 2));
-    const year = Number(cell(row, 'year')) || null;
-    const msg = !['JAMB', 'WAEC', 'BOTH'].includes(exam)
-      ? 'exam must be JAMB, WAEC or BOTH'
-      : !subject
-        ? 'subject is missing'
-        : !stem
-          ? 'question is missing'
-          : options.length < 2
-            ? 'needs at least two options'
-            : answer < 0 || answer >= options.length
-              ? 'answer must be the letter of one of the options'
-              : '';
-    if (msg) problems.push({ row: i + 2, message: msg });
-    else good.push({ exam, subject, topic, stem, options, answer, difficulty, year, explanation: cell(row, 'explanation'), oftenTested: /^(y|yes|true|1)$/i.test(cell(row, 'often_tested')), source: cell(row, 'source') || 'Admin upload' });
-  });
-  if (!confirm || !good.length) return ok({ ready: good.length, problems: problems.slice(0, 50), saved: 0 });
-  await db.examQuestion.createMany({ data: good });
-  return ok({ ready: good.length, problems: problems.slice(0, 50), saved: good.length }, `${good.length} questions added`);
+  const reason = String(input?.reason ?? '');
+  if (!REPORT_REASONS[reason]) return fail(400, "Pick what's wrong with this question.");
+  const note = String(input?.note ?? '').trim().slice(0, 1000);
+  const seen = await db.examSeen.findUnique({ where: { userId_questionId: { userId: user.id, questionId } } });
+  if (!seen) return fail(404, 'Question not found.');
+  const attemptId = input?.attemptId ? String(input.attemptId) : null;
+  const open = await db.examReport.findFirst({ where: { userId: user.id, questionId, status: 'open' } });
+  if (open) await db.examReport.update({ where: { id: open.id }, data: { reason, note, attemptId } });
+  else await db.examReport.create({ data: { id: crypto.randomUUID(), userId: user.id, questionId, attemptId, reason, note } });
+  return ok({ reported: true }, 'Report sent');
 }
 
-export async function adminQuestionStatsService(admin: AnyUser) {
-  await ensureBank();
-  if (!isContentTeam(admin)) return fail(403, 'Only the content team can see the question bank.');
-  const rows = await db.examQuestion.groupBy({ by: ['exam', 'subject'], where: { active: true }, _count: { _all: true } });
-  return ok(rows.map((r) => ({ exam: r.exam, subject: r.subject, questions: r._count._all })));
-}
+export { shuffle };

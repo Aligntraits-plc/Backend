@@ -1212,8 +1212,17 @@ model ExamQuestion {
   timesAnswered Int      @default(0)
   timesCorrect  Int      @default(0)
   createdAt     DateTime @default(now())
+  // Quiz bank (13 December 2026): the bank's Question ID, syllabus section and objective,
+  // the common trap shown in review, a reading passage, and how often each option is picked.
+  code          String?  @unique
+  section       String   @default("")
+  objective     String   @default("")
+  trap          String   @default("")
+  passage       String   @default("")
+  picks         Int[]    @default([0, 0, 0, 0])
 
   @@index([exam, subject, active])
+  @@index([subject, active])
   @@map("exam_questions")
 }
 
@@ -1222,7 +1231,7 @@ model ExamAttempt {
   userId      String
   exam        String
   subjects    String[]
-  mode        String // warmup | prepared | often | exam
+  mode        String // warmup | practice | weak | exam (prepared and often: tries before 13 Dec 2026)
   questionIds String[]
   optionOrder Json // { [questionId]: number[] } the order the options were shown in
   answers     Json      @default("{}") // { [questionId]: shown option index }
@@ -1233,6 +1242,8 @@ model ExamAttempt {
   score       Int?
   total       Int
   result      Json?
+  repeats     String[]  @default([]) // questions coming back that the student missed before
+  plan        Json? // weak topics try: the topics it drills and how the student did on them before
 
   @@index([userId, startedAt])
   @@map("exam_attempts")
@@ -1242,9 +1253,28 @@ model ExamSeen {
   userId     String
   questionId String
   lastSeenAt DateTime @default(now())
+  missed     Boolean  @default(false) // got it wrong (or left it blank) the last time it was marked
 
   @@id([userId, questionId])
   @@map("exam_seen")
+}
+
+/// A student's report of a problem with a quiz question (13 December 2026).
+model ExamReport {
+  id          String    @id @default(uuid())
+  questionId  String
+  userId      String
+  attemptId   String?
+  reason      String // wrong_answer | unclear | typo | other
+  note        String    @default("")
+  status      String    @default("open") // open | closed
+  createdAt   DateTime  @default(now())
+  closedAt    DateTime?
+  closedById  String?
+
+  @@index([status, createdAt])
+  @@index([questionId, status])
+  @@map("exam_reports")
 }
 
 // An ambassador flags an account in the school channel as not a student of the school.
