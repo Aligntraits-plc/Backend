@@ -69,7 +69,7 @@ const CAREER_COURSES: Record<string, string[]> = {
 const keywordsFor = (career: string) => CAREER_COURSES[career] || [careerLabel(career).toLowerCase()];
 
 type CourseRow = Awaited<ReturnType<typeof loadCourses>>[number];
-async function loadCourses(keywords: string[]) {
+export async function loadCourses(keywords: string[]) {
   return db.course.findMany({
     where: {
       OR: [
@@ -93,17 +93,17 @@ async function loadCourses(keywords: string[]) {
   });
 }
 
-const SCHOOL_TYPE: Record<string, string> = { FEDERAL_UNIVERSITY: 'Federal', PRIVATE_UNIVERSITY: 'Private', PUBLIC_UNIVERSITY: 'State' };
+export const SCHOOL_TYPE: Record<string, string> = { FEDERAL_UNIVERSITY: 'Federal', PRIVATE_UNIVERSITY: 'Private', PUBLIC_UNIVERSITY: 'State' };
 
 /** Year one cost: tuition plus acceptance fee, only when both are in naira and a fee is listed. */
-function yearOneCost(c: CourseRow): number | null {
+export function yearOneCost(c: Pick<CourseRow, 'price' | 'currency' | 'acceptanceFee' | 'acceptanceFeeCurrency'>): number | null {
   const tuition = c.currency === 'NGN' && c.price > 0 ? c.price : 0;
   const acceptance = c.acceptanceFeeCurrency === 'NGN' && c.acceptanceFee > 0 ? c.acceptanceFee : 0;
   return tuition > 0 ? Math.round(tuition + acceptance) : null;
 }
 
 /** The student's real exams from their one results record. */
-async function realExams(userId: string): Promise<StudentExam[]> {
+export async function realExams(userId: string): Promise<StudentExam[]> {
   const one = await myRecord(userId);
   const rows = one ? [one] : [];
   const exams: StudentExam[] = [];
@@ -118,7 +118,7 @@ async function realExams(userId: string): Promise<StudentExam[]> {
   }
   return exams;
 }
-const hasJamb = (exams: StudentExam[]) => exams.some((e) => ['JAMB', 'UTME'].includes(e.examType.toUpperCase()));
+export const hasJamb = (exams: StudentExam[]) => exams.some((e) => ['JAMB', 'UTME'].includes(e.examType.toUpperCase()));
 
 /**
  * "What would this practice score mean?" (practice exams, 3 December 2026). Keeps the
@@ -180,7 +180,7 @@ export type Match = {
  * so the caller can tell a true high scorer (above every cut-off) from a student who simply
  * has no course in the Reach band.
  */
-async function scoreCourses(
+export async function scoreCourses(
   courses: CourseRow[],
   exams: StudentExam[] | null,
   predictedFor: Awaited<ReturnType<typeof getPredicted>>,
@@ -362,7 +362,7 @@ const tierList = (top: Partial<Record<Tier, Match>>) =>
     top[tier] ? { tier, tierLabel: TIER_LABELS[tier], match: top[tier]! } : tier === 'safety' ? { tier, tierLabel: TIER_LABELS[tier], match: null, plan: SAFE_PLAN } : { tier, tierLabel: TIER_LABELS[tier], match: null }
   );
 
-const paid = (u: { payment_plan: string | null; payment_plan_expires_at: Date | null } | null) =>
+export const paid = (u: { payment_plan: string | null; payment_plan_expires_at: Date | null } | null) =>
   !!(u?.payment_plan && u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() > Date.now());
 
 /** Fills only the EMPTY dashboard slots with the top picks. Returns the tiers that were filled. */

@@ -18,6 +18,7 @@ import {
 } from '../services/careerReport/careerReportService';
 import { myCourseMatchesService, resultsStatusService, mySavedCoursesService } from '../services/admission/courseMatchService';
 import { deletePredictedService, myPredictedService, savePredictedService } from '../services/admission/predictedResults';
+import { coursePageService, fundingInterestService, saveCourseService, unsaveCourseService } from '../services/admission/coursePageService';
 // import MessageResponse from '../types/messageResponse';
 interface WetrocloudResponse {
   career_path?: string;
@@ -88,5 +89,17 @@ router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesServic
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));
 router.post('/predicted', loginRequired, handle((req) => savePredictedService(me(req), req.body || {})));
 router.delete('/predicted', loginRequired, handle((req) => deletePredictedService(me(req))));
+
+/* One course page for "View Details" (17 December 2026), see coursePageService.
+   GET    /course-page/:id            the page
+   POST   /course-page/:id/save       { replace?: boolean }   409 TIER_TAKEN asks first
+   DELETE /course-page/:id/save
+   POST   /course-page/:id/funding    { type: loan | income_share | scholarship }
+   DELETE /course-page/:id/funding    { type } */
+router.get('/course-page/:id', loginRequired, handle((req) => coursePageService(me(req), req.params.id)));
+router.post('/course-page/:id/save', loginRequired, handle((req) => saveCourseService(me(req), req.params.id, req.body || {})));
+router.delete('/course-page/:id/save', loginRequired, handle((req) => unsaveCourseService(me(req), req.params.id)));
+router.post('/course-page/:id/funding', loginRequired, handle((req) => fundingInterestService(me(req), req.params.id, req.body || {}, true)));
+router.delete('/course-page/:id/funding', loginRequired, handle((req) => fundingInterestService(me(req), req.params.id, req.body || {}, false)));
 
 export default router;

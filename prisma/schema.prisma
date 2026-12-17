@@ -578,6 +578,8 @@ model FinancialInterest {
   type      String
   source    String?
   createdAt DateTime @default(now())
+  userId    String? // set when a signed-in student taps "I'm interested" on a course page
+  courseId  String? // the course they were looking at (the latest one)
 
   @@unique([email, type])
   @@index([type, createdAt])

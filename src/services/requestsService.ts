@@ -20,7 +20,9 @@ import { ensureFormsTables } from './formsTables';
 
 type Admin = { id: string };
 const KINDS = ['school', 'ambassador', 'loan', 'income_share', 'listing'] as const;
-const INTEREST_LABEL: Record<string, string> = { loan: 'Registered interest in student loans', income_share: 'Registered interest in income share plans' };
+const INTEREST_LABEL: Record<string, string> = { loan: 'Registered interest in student loans', income_share: 'Registered interest in income share plans', scholarship: 'Registered interest in scholarships' };
+/* The Funding interest tab (17 December 2026) lists all three, with the course when it came from a course page. */
+const FUNDING = ['loan', 'income_share', 'scholarship'];
 const STATUS_BY_KIND: Record<string, string[]> = {
   school: ['new', 'contacted', 'scheduled', 'running', 'closed'],
   ambassador: ['new', 'contacted', 'consent_received', 'accepted', 'declined'],
@@ -39,7 +41,7 @@ export async function requestsSummaryService(admin: Admin) {
   const [school, ambassador, loan, listing, events, chats] = await Promise.all([
     db.pilotRequest.count({ where: after }),
     db.ambassadorApplication.count({ where: after }),
-    db.financialInterest.count({ where: { ...after, type: 'loan' } }),
+    db.financialInterest.count({ where: { ...after, type: { in: FUNDING } } }),
     db.schoolListingRequest.count({ where: after }),
     db.communityEvent.count({ where: { status: 'DRAFT' } }),
     db.directThread.count({ where: { reportedAt: { not: null } } }),
@@ -91,8 +93,13 @@ export async function listRequestsService(admin: Admin, rawKind: unknown) {
       under18: r.ageGroup === 'under_18',
     }));
   } else if (kind === 'loan' || kind === 'income_share') {
-    const rows = await db.financialInterest.findMany({ where: { type: kind }, orderBy: { createdAt: 'desc' }, take: 500 });
-    items = rows.map((r) => ({ id: r.id, title: r.email, subtitle: INTEREST_LABEL[kind], status: null, createdAt: r.createdAt, fields: [], email: r.email }));
+    const rows = await db.financialInterest.findMany({ where: { type: kind === 'loan' ? { in: FUNDING } : kind }, orderBy: { createdAt: 'desc' }, take: 500 });
+    const ids = [...new Set(rows.map((r) => r.courseId).filter((x): x is string => !!x))];
+    const courses = ids.length ? await db.course.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, university: { select: { name: true } } } }) : [];
+    items = rows.map((r) => {
+      const c = courses.find((x) => x.id === r.courseId);
+      return { id: r.id, title: r.email, subtitle: INTEREST_LABEL[r.type] || r.type, status: null, createdAt: r.createdAt, fields: c ? [['Course', `${c.title}, ${c.university.name}`]] : [], email: r.email };
+    });
   } else {
     const rows = await db.schoolListingRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 300 });
     items = rows.map((r) => ({

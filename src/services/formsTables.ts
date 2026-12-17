@@ -63,6 +63,9 @@ const STATEMENTS = [
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "financial_interests_email_type_key" ON "financial_interests"("email", "type")`,
   `CREATE INDEX IF NOT EXISTS "financial_interests_type_createdAt_idx" ON "financial_interests"("type", "createdAt")`,
+  // Course page "I'm interested" (17 December 2026): which student, and for which course.
+  `ALTER TABLE "financial_interests" ADD COLUMN IF NOT EXISTS "userId" TEXT`,
+  `ALTER TABLE "financial_interests" ADD COLUMN IF NOT EXISTS "courseId" TEXT`,
 ];
 
 let ready: Promise<void> | null = null;

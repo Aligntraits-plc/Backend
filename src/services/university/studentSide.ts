@@ -14,6 +14,7 @@
     apply             the student's own consent (no parent step, Tosin's call). The full career
                       report goes only when ticked. The university's team gets an email.
     my applications   status in plain words, withdraw while it is still New.
+    Your applications Easy apply marks the course Submitted on the dashboard; withdrawing puts it back to Planning.
 */
 import crypto from 'crypto';
 import { db } from '../../config/db';
@@ -198,6 +199,13 @@ export async function applyService(me: Me, uniCourseId: unknown, body: Record<st
     ? await db.uniApplication.update({ where: { id: existing.id }, data: { ...data, createdAt: new Date() } })
     : await db.uniApplication.create({ data: { id: crypto.randomUUID(), universityId: uni.id, uniCourseId: course.id, userId: me.id, ...data } });
 
+  // Your applications on the dashboard shows it as Submitted (17 December 2026).
+  if (course.courseId) {
+    await db.studentApplication
+      .upsert({ where: { userId_courseId: { userId: me.id, courseId: course.courseId } }, update: { status: 'submitted' }, create: { userId: me.id, courseId: course.courseId, status: 'submitted' } })
+      .catch((error) => console.error('Your applications could not be updated:', error));
+  }
+
   // Tell the university's team (owners and admissions officers).
   const staff = await db.uniStaff.findMany({ where: { universityId: uni.id, role: { in: ['OWNER', 'OFFICER'] } } });
   const users = staff.length ? await db.user.findMany({ where: { id: { in: staff.map((s) => s.userId) } }, select: { email: true, firstname: true } }) : [];
@@ -246,5 +254,8 @@ export async function withdrawApplicationService(me: Me, id: string) {
   if (!row || row.userId !== me.id) return fail(404, 'Application not found.');
   if (row.status !== 'NEW') return fail(409, 'The university has already replied, so this application can no longer be withdrawn here. Contact them directly.');
   await db.uniApplication.update({ where: { id }, data: { status: 'WITHDRAWN', statusChangedAt: new Date() } });
+  // Back to Planning in Your applications, unless the student already moved it on.
+  const uc = await db.uniCourse.findUnique({ where: { id: row.uniCourseId }, select: { courseId: true } });
+  if (uc?.courseId) await db.studentApplication.updateMany({ where: { userId: me.id, courseId: uc.courseId, status: 'submitted' }, data: { status: 'planning' } }).catch(() => undefined);
   return ok({ id, status: 'Withdrawn' }, 'Application withdrawn.');
 }

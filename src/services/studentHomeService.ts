@@ -67,7 +67,9 @@ export async function studentHomeService(user: AnyUser) {
     .map((a) => {
       const c = courseOf(a.courseId);
       if (!c) return null;
-      return { id: a.id, courseId: c.id, course: c.title, school: c.university.name, status: a.status, statusLabel: STATUS_LABELS[a.status] || a.status, updatedAt: a.updatedAt };
+      const slot = shortlistRows.find((r) => r.courseId === a.courseId);
+      // The tier label shows which saved match it is (17 December 2026).
+      return { id: a.id, courseId: c.id, course: c.title, school: c.university.name, status: a.status, statusLabel: STATUS_LABELS[a.status] || a.status, updatedAt: a.updatedAt, tier: slot ? slot.tier : null, tierLabel: slot ? TIER_LABELS[slot.tier as Tier] : null };
     })
     .filter(Boolean);
 
