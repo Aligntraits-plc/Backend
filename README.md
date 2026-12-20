@@ -1,44 +1,41 @@
-# AlignTraits backend update (20 Dec 2026)
+# AlignTraits backend update #2 (20 Dec 2026): plans, practice exams, guardian prompt
 
-Backend first. Safe to deploy on its own: the website and app keep working as today until the frontend zip for these features goes live. The database tables and columns are added automatically on first use. There's nothing to run by hand.
+Deploy this after the first backend zip of today (aligntraits-backend-2026-12-20.zip) and before the frontend zip. The new plan names are added to the database automatically the first time someone opens a plan. There's nothing to run by hand.
 
 ## What's in it
 
-1. **Course page loads faster** (no change to what it shows)
-   - src/services/admission/coursePageService.ts, src/services/admission/courseMatchService.ts
-   - The page used to wait for about 12 database lookups one after another. They now run at the same time.
-   - "Same course at other schools" used to load up to 4,000 courses whose name or category contained the course name. It now loads only that exact course name.
+1. **Two new plans: 3 months for ₦3,700 and a full year for ₦9,900**
+   - src/services/monthlyPaymentService.ts, src/controllers/monthlyPaymentCtl.ts, src/services/paymentServices.ts, prisma/schema.prisma
+   - One payment, no automatic renewal. Paystack offers card, bank transfer and USSD. Paystack only renews cards automatically, so these plans don't renew.
+   - Paying again before the plan ends adds the new time on top of the time left.
+   - A payment is only counted once, even if Paystack sends it twice. A payment smaller than the price is refused.
+   - The receipt email goes out as before.
+   - People already on a monthly plan keep it until it ends. Their renewals still work.
+   - Any other plan name is refused with "Choose 3 months or a full year."
 
-2. **School tab, Explore courses** (used by the new School tab in the frontend zip)
-   - src/services/admission/exploreService.ts (new), src/routes/careerPathRoutes.ts
-   - GET /api/v1/career/explore?q=&field=&state=&type=&maxCost=&tier=&partner=&sort=&page=
-   - Search by course or university name.
-   - Filters: field of study, state, university type, year one cost, my chance, partner universities only.
-   - Sort: best chance, lowest cost, ranking, A to Z. 12 courses a page.
-   - Each course shows the student's chance when they are subscribed and have results. Otherwise it says why not: locked, add your results, or not a fit yet.
+2. **A parent can pay from the parent report**
+   - src/services/monthlyPaymentService.ts, src/services/studentHomeService.ts
+   - The parent picks 3 months or a full year (full year is selected first), then pays with Paystack.
+   - The receipt goes to the parent's email. The plan goes on the student's account.
 
-3. **Finances switch for the website**
-   - src/services/siteSettingsService.ts (new), src/routes/siteSettingsRoutes.ts (new), src/api/index.ts
-   - GET /api/v1/site-settings (public), GET and PUT /api/v1/admin/site-settings (admins only).
-   - Finances is ON until an admin turns it off. Each change records who made it and when.
-   - New table site_settings, created automatically.
+3. **Practice exams are for subscribers**
+   - src/services/practiceExam/practiceExamService.ts
+   - Starting a paper needs an active plan: 3 months, full year, monthly or a school plan.
+   - A free student gets "Subscribe to start practice exams." The frontend shows the plans at that point.
+   - Staff accounts can still start papers to check questions.
 
-4. **Parents and guardians**
-   - src/services/studentSettingsService.ts, src/services/settingsTables.ts, prisma/schema.prisma
-   - Adds an email for the first parent or guardian, plus an optional second parent or guardian (name, relationship, phone, email).
-   - The email must be a real address and can't be the student's own email.
-   - The second guardian needs a name, and removing it clears all their details.
-   - Five new columns on student_settings, added automatically.
+4. **Ask for a parent or guardian after results**
+   - src/services/studentHomeService.ts
+   - The dashboard data now says when to show "Add a parent or guardian". That's once the student has added results, until a parent or guardian email is saved.
 
-5. **School plan ends when a student leaves their school**
-   - src/services/partnerSchoolService.ts
-   - When a student removes their school in Settings, the plan the school paid for now ends, as it already did when a counsellor removes them.
-   - In both cases the student gets an email "Your school plan on AlignTraits has ended" with a link to see plans.
-   - A plan the student or a parent paid for is never touched.
+5. **New plan names everywhere plans are checked**
+   - src/services/schoolCodeService.ts, src/services/partnerService.ts
+   - A student on 3 months or a full year is treated as paid when they enter a school code, and in the university portal ("3 months", "Full year").
 
 ## Checked
-- 33 new checks pass: explore (search, every filter, sorting, locked, no results, not a fit, saved, pages), switch, guardians, leaving a school.
-- Earlier checks still pass: course page 37 of 37, practice exams 63 of 63, sign in 11 of 11.
+- 16 new checks pass for the plans: prices, one payment, adding time, paid twice, paid too little, failed payment, parent payment, refused plan names.
+- Practice exams 68 of 68 (5 new for subscribers only).
+- Today's earlier checks 33 of 33, course page 37 of 37, sign in 11 of 11.
 - Type check: no new errors.
 
 ## Deploy

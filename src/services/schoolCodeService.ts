@@ -282,11 +282,13 @@ export async function redeemSchoolCodeService({
 
   const now = Date.now();
   const planActive = account.payment_plan && (!account.payment_plan_expires_at || account.payment_plan_expires_at.getTime() > now);
-  if (planActive && (account.payment_plan === 'LOCAL_MONTHLY' || account.payment_plan === 'GLOBAL_MONTHLY')) {
+  const paidPlan = ['LOCAL_MONTHLY', 'GLOBAL_MONTHLY', 'QUARTERLY', 'YEARLY'].includes(String(account.payment_plan));
+  if (planActive && paidPlan) {
     const until = account.payment_plan_expires_at
       ? ` until ${account.payment_plan_expires_at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`
       : '';
-    return fail(409, `You already have a monthly plan${until}. You can use your school code after it ends.`, { code: 'ACTIVE_PLAN' });
+    const kind = account.payment_plan === 'LOCAL_MONTHLY' || account.payment_plan === 'GLOBAL_MONTHLY' ? 'a monthly plan' : 'a paid plan';
+    return fail(409, `You already have ${kind}${until}. You can use your school code after it ends.`, { code: 'ACTIVE_PLAN' });
   }
   if (planActive && account.payment_plan === 'SCHOOL_PARTNER') {
     return fail(409, 'You are already covered by a school code. You can use a new one after it ends.', { code: 'ALREADY_COVERED' });

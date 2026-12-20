@@ -13,6 +13,8 @@ const PRICES: Record<PaymentPlan, { NGN: number; USD: number }> = {
   LOCAL_MONTHLY: { NGN: 550000, USD: 899 }, // ₦5,500, $8.99
   GLOBAL_MONTHLY: { NGN: 950000, USD: 1499 }, // ₦9,500, $14.99
   SCHOOL_PARTNER: { NGN: 0, USD: 0 }, // never charged: a school code covers it
+  QUARTERLY: { NGN: 370000, USD: 271 }, // sold through monthlyPaymentService (20 Dec 2026)
+  YEARLY: { NGN: 990000, USD: 725 },
 };
 
 // export const initializeSubscriptionPaymentService = async (

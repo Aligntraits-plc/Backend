@@ -22,10 +22,121 @@ const paystack = Paystack(process.env.PAYSTACK_SECRET_KEY || '');
 // read correctly) and SCHOOL_PARTNER is never charged: a school code covers it.
 const PRICES: Record<PaymentPlan, number> = {
   BASIC_ONETIME: 110000, // ₦1,100
-  LOCAL_MONTHLY: 370000, // ₦3,700
-  GLOBAL_MONTHLY: 550000, // ₦5,500
+  LOCAL_MONTHLY: 370000, // ₦3,700 (no longer sold from 20 Dec 2026; running subscriptions continue)
+  GLOBAL_MONTHLY: 550000, // ₦5,500 (no longer sold from 20 Dec 2026)
   SCHOOL_PARTNER: 0,
+  QUARTERLY: 370000, // ₦3,700 once, 3 months
+  YEARLY: 990000, // ₦9,900 once, 12 months
 };
+
+/*
+  The plans sold from 20 Dec 2026: one payment for a fixed time, no automatic renewal,
+  so families can pay by card, bank transfer, USSD or their bank app (Paystack only
+  renews cards and Direct Debit automatically). Paying again before the end adds the
+  time on.
+*/
+export const ACCESS_PLANS = { QUARTERLY: 3, YEARLY: 12 } as const; // months
+export type AccessPlan = keyof typeof ACCESS_PLANS;
+export const isAccessPlan = (p: unknown): p is AccessPlan => p === 'QUARTERLY' || p === 'YEARLY';
+const ACCESS_CHANNELS = ['card', 'bank_transfer', 'ussd', 'bank'];
+
+/* Adds the two new plan names to the database's PaymentPlan list if they are missing,
+   so no migration is needed. ADD VALUE cannot run inside a transaction, so it runs alone. */
+let planEnumReady: Promise<void> | null = null;
+export const ensureAccessPlanEnum = () => {
+  if (!planEnumReady) {
+    planEnumReady = (async () => {
+      await db.$executeRawUnsafe(`ALTER TYPE "PaymentPlan" ADD VALUE IF NOT EXISTS 'QUARTERLY'`);
+      await db.$executeRawUnsafe(`ALTER TYPE "PaymentPlan" ADD VALUE IF NOT EXISTS 'YEARLY'`);
+    })().catch((e) => {
+      planEnumReady = null;
+      throw e;
+    });
+  }
+  return planEnumReady;
+};
+
+/** When a new access plan ends: from today, or added on to time the student still has. */
+export const accessPlanEnds = (plan: AccessPlan, current: { payment_plan: string | null; payment_plan_expires_at: Date | null } | null, now = new Date()) => {
+  const stillPaid =
+    current?.payment_plan && current.payment_plan !== 'BASIC_ONETIME' && current.payment_plan_expires_at && current.payment_plan_expires_at.getTime() > now.getTime();
+  return addMonths(stillPaid ? (current!.payment_plan_expires_at as Date) : now, ACCESS_PLANS[plan]);
+};
+
+/**
+ * Starts a one-off payment for 3 months or a full year. `payer` is who Paystack bills
+ * and sends the receipt to (the student, or a parent on the shared report link).
+ */
+export const initializeAccessPlan = async (opts: { userId: string; plan: AccessPlan; payerEmail: string; callbackUrl: string; metadata?: Record<string, unknown>; schoolLocation?: string }) => {
+  try {
+    await ensureAccessPlanEnum();
+    const amount = PRICES[opts.plan];
+    const currency = 'NGN';
+    const reference = `acc_${opts.userId}_${opts.plan}_${Date.now()}`;
+    await db.transaction.create({
+      data: { userId: opts.userId, paymentPlan: opts.plan as PaymentPlan, amount: amount / 100, currency, reference, schoolLocation: opts.schoolLocation || 'Nigeria', status: TransactionStatus.PENDING },
+    });
+    const paystackResponse = await retry(
+      () =>
+        paystack.transaction.initialize({
+          email: opts.payerEmail,
+          amount,
+          currency,
+          reference,
+          callback_url: opts.callbackUrl,
+          channels: ACCESS_CHANNELS,
+          metadata: { userId: opts.userId, paymentPlan: opts.plan, auto_renew: false, ...(opts.metadata || {}) },
+        } as any),
+      { retries: 3, minTimeout: 1000, maxTimeout: 5000 }
+    );
+    return {
+      ok: true,
+      status: 200,
+      message: 'Payment initialized',
+      data: { authorization_url: paystackResponse.data.authorization_url, reference: paystackResponse.data.reference },
+    };
+  } catch (error: any) {
+    console.error('Error starting an access plan payment:', error);
+    return { ok: false, status: 500, message: 'We could not start the payment. Please try again.' };
+  }
+};
+
+/** Paystack confirmed an access plan payment: switch the plan on once (the webhook can arrive twice). */
+async function fulfilAccessPlan(transaction: { id?: string; reference: string; userId: string; paymentPlan: PaymentPlan; status: TransactionStatus }, verification: any) {
+  if (transaction.status === TransactionStatus.SUCCESS) {
+    return { ok: true, status: 200, message: 'Already applied', data: { reference: transaction.reference, status: 'success' } };
+  }
+  const paidKobo = Number(verification?.data?.amount) || 0;
+  const plan = transaction.paymentPlan as AccessPlan;
+  if (paidKobo && paidKobo < PRICES[plan]) {
+    await db.transaction.update({ where: { reference: transaction.reference }, data: { status: TransactionStatus.FAILED } });
+    console.error('Access plan paid less than the price:', transaction.reference, paidKobo);
+    return { ok: false, status: 400, message: 'Amount paid does not match the plan' };
+  }
+  // Mark it done first, so a second webhook cannot add the time twice.
+  const claimed = await db.transaction.updateMany({ where: { reference: transaction.reference, status: { not: TransactionStatus.SUCCESS } }, data: { status: TransactionStatus.SUCCESS } });
+  if (!claimed.count) return { ok: true, status: 200, message: 'Already applied', data: { reference: transaction.reference, status: 'success' } };
+  const current = await db.user.findUnique({ where: { id: transaction.userId }, select: { payment_plan: true, payment_plan_expires_at: true, email: true, firstname: true, lastname: true, emailVerified: true } });
+  const expiresAt = accessPlanEnds(plan, current);
+  await updateUser(transaction.userId, { payment_plan: plan, payment_plan_expires_at: expiresAt });
+  if (current) {
+    const host = process.env.WEBSITE_URL || 'https://aligntraits.com';
+    await sendMail({
+      from: 'Aligntraits <no-reply@aligntrait.com>',
+      recipients: [current.email],
+      subject: 'Payment Successful - AlignTraits',
+      templateName: 'payment-successful-email',
+      templateInfo: {
+        name: `${current.firstname} ${current.lastname}`,
+        transactionReference: transaction.reference,
+        planType: plan === 'YEARLY' ? 'Full Year Access Plan (12 months)' : 'Quarterly Access Plan (3 months)',
+        expiresAt,
+        host,
+      },
+    }).catch((e) => console.error('Payment email failed:', e));
+  }
+  return { ok: true, status: 200, message: 'Payment verified and user updated', data: { reference: transaction.reference, status: 'success' } };
+}
 
 // What one student pays on the Local plan, in naira. The school portal shows
 // the seat saving against this, so the saving always matches the real price.
@@ -37,6 +148,8 @@ const PAYSTACK_PLAN_CODES: Record<PaymentPlan, string> = {
   LOCAL_MONTHLY: 'PLN_ecyxncshvduhvce',
   GLOBAL_MONTHLY: 'PLN_dl04vz6m7ro235e',
   SCHOOL_PARTNER: '', // never charged
+  QUARTERLY: '', // one payment, no Paystack plan
+  YEARLY: '',
 };
 
 export const initializeBasicOneTimePayment = async (
@@ -280,6 +393,15 @@ export const verifySubscriptionPaymentService = async (
     ) {
       console.error('4: Verification failed:', verification.data);
       return { ok: false, status: 400, message: 'Verification failed' };
+    }
+
+    // 3 months or a full year (20 Dec 2026): one payment, any channel.
+    if (isAccessPlan(transaction.paymentPlan)) {
+      if (event !== 'charge.success') {
+        if (transaction.status !== TransactionStatus.SUCCESS) await db.transaction.update({ where: { reference }, data: { status: TransactionStatus.FAILED } });
+        return { ok: true, status: 200, message: 'Payment failed' };
+      }
+      return fulfilAccessPlan(transaction as any, verification);
     }
 
     const status =
@@ -1049,7 +1171,20 @@ export const addDirectDebitToSubscription = async (
  * the receipt to the parent's email. The student id comes from the signed report
  * link on the server, never from the browser.
  */
-export const initializeParentUnlock = async (studentId: string, parentEmail: string, returnUrl: string) => {
+export const initializeParentUnlock = async (studentId: string, parentEmail: string, returnUrl: string, plan: AccessPlan = 'QUARTERLY') => {
+  try {
+    const student = await db.user.findUnique({ where: { id: studentId }, select: { id: true, firstname: true, lastname: true } });
+    if (!student) return { ok: false, status: 404, message: 'This report is no longer available.' };
+    // From 20 Dec 2026 a parent pays 3 months or a full year once, by card, bank transfer or USSD.
+    return initializeAccessPlan({ userId: student.id, plan, payerEmail: parentEmail, callbackUrl: returnUrl, metadata: { paidBy: 'parent', parentEmail } });
+  } catch (error: any) {
+    console.error('Error starting a parent unlock:', error);
+    return { ok: false, status: 500, message: 'We could not start the payment. Please try again.' };
+  }
+};
+
+/** The monthly parent unlock used before 20 Dec 2026 (kept for reference, no longer called). */
+export const initializeParentUnlockMonthly = async (studentId: string, parentEmail: string, returnUrl: string) => {
   try {
     const student = await db.user.findUnique({ where: { id: studentId }, select: { id: true, firstname: true, lastname: true } });
     if (!student) return { ok: false, status: 404, message: 'This report is no longer available.' };

@@ -25,8 +25,8 @@ import { sendNotice, siteUrl } from './rolesMail';
 type AnyUser = { id: string; role: string; email: string; firstname: string; lastname: string; createdAt?: Date };
 
 export const PARTNER_SHARE = 0.3;
-const PAID_PLANS = ['LOCAL_MONTHLY', 'GLOBAL_MONTHLY'] as const;
-const PLAN_LABEL: Record<string, string> = { LOCAL_MONTHLY: 'Local', GLOBAL_MONTHLY: 'Global' };
+const PAID_PLANS = ['LOCAL_MONTHLY', 'GLOBAL_MONTHLY', 'QUARTERLY', 'YEARLY'] as const;
+const PLAN_LABEL: Record<string, string> = { LOCAL_MONTHLY: 'Local', GLOBAL_MONTHLY: 'Global', QUARTERLY: '3 months', YEARLY: 'Full year' };
 const CLAIM_WINDOW_DAYS = 14; // a link is only credited to an account made in the last 14 days
 const DAY = 24 * 60 * 60 * 1000;
 const SLUG = /^[A-Z0-9]{3,20}$/;

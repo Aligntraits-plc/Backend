@@ -173,6 +173,12 @@ export async function examOptionsService(user: AnyUser) {
 /* ----------------------------- Tries ----------------------------- */
 
 export async function startAttemptService(user: AnyUser, input: Record<string, unknown>) {
+  // Practice exams are part of every plan (20 Dec 2026): a student without a live plan
+  // (paid, school code or parent) is asked to subscribe before question 1.
+  const account = await db.user.findUnique({ where: { id: user.id }, select: { role: true, payment_plan: true, payment_plan_expires_at: true } });
+  const staff = !!account && account.role !== 'USER';
+  const live = !!account?.payment_plan && account.payment_plan !== 'BASIC_ONETIME' && (!account.payment_plan_expires_at || account.payment_plan_expires_at.getTime() > Date.now());
+  if (!staff && !live) return fail(402, 'Subscribe to start practice exams.', { code: 'SUBSCRIBE' });
   await ensureBank();
   const raw = String(input?.mode ?? '');
   const mode = (OLD_MODES[raw] ?? raw) as Mode;

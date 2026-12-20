@@ -34,6 +34,8 @@ enum PaymentPlan {
   LOCAL_MONTHLY
   GLOBAL_MONTHLY
   SCHOOL_PARTNER // covered by a partner school's code, never charged
+  QUARTERLY // 20 Dec 2026: ₦3,700 once for 3 months (card, bank transfer, USSD); no automatic renewal
+  YEARLY // 20 Dec 2026: ₦9,900 once for 12 months
 }
 
 enum TransactionStatus {

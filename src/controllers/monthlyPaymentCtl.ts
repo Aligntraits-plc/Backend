@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { fulfilSeatPurchase, SCHOOL_REF_PREFIX } from '../services/partnerSchoolService';
 import {
+  initializeAccessPlan,
+  isAccessPlan,
   initializeBasicOneTimePayment,
   initializeMonthlySubscription,
   verifySubscriptionPaymentService,
@@ -15,6 +17,7 @@ import {
 import { createHmac } from 'crypto';
 import { getClientIp } from 'request-ip';
 import { PaymentPlan } from '@prisma/client';
+import { findAccountByEmail } from '../models/userModel';
 
 const ONE_TIME_PLAN_ON_SALE = false;
 
@@ -77,12 +80,21 @@ export const initMonthlySubscription = async (
       });
     }
 
-    // Only the two monthly plans can be bought. The school plan comes from a
-    // school code and is never charged.
+    // From 20 Dec 2026: 3 months or a full year, paid once by card, bank transfer or USSD.
+    if (isAccessPlan(paymentPlan)) {
+      const user = await findAccountByEmail(email);
+      if (!user) return res.status(404).json({ ok: false, message: 'Sign in again, then choose your plan.' });
+      const host = (process.env.WEBSITE_URL || 'https://www.aligntraits.com').replace(/\/+$/, '');
+      const result = await initializeAccessPlan({ userId: user.id, plan: paymentPlan, payerEmail: user.email, callbackUrl: `${host}/payment/callback`, schoolLocation });
+      return res.status(result.status).json(result);
+    }
+
+    // The monthly plans are no longer sold; running subscriptions continue until cancelled.
+    // The school plan comes from a school code and is never charged.
     if (paymentPlan !== 'LOCAL_MONTHLY' && paymentPlan !== 'GLOBAL_MONTHLY') {
       return res.status(400).json({
         ok: false,
-        message: 'Choose the Local or Global monthly plan.',
+        message: 'Choose 3 months or a full year.',
       });
     }
 

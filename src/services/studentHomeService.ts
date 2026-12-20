@@ -8,6 +8,7 @@ import { initializeParentUnlock } from './monthlyPaymentService';
 import { reportForUser } from './careerReport/careerReportService';
 import jwt from 'jsonwebtoken';
 import { db } from '../config/db';
+import { ensureSettingsTables } from './settingsTables';
 import { ensureRolesTables } from './rolesTables';
 import { fail, ok } from './communityRules';
 import { studentInsights, topByTier, Tier, TIERS, TIER_LABELS } from './studentInsights';
@@ -37,7 +38,7 @@ export async function studentHomeService(user: AnyUser) {
   const top = topByTier(insights.matches);
   const now = new Date();
 
-  const [shortlistRows, applicationRows, events, link, ambassador] = await Promise.all([
+  const [shortlistRows, applicationRows, events, link, ambassador, settings] = await Promise.all([
     db.shortlistItem.findMany({ where: { userId: user.id } }),
     db.studentApplication.findMany({ where: { userId: user.id }, orderBy: { updatedAt: 'desc' }, take: 20 }),
     db.communityEvent.findMany({
@@ -47,6 +48,9 @@ export async function studentHomeService(user: AnyUser) {
     }),
     db.partnerSchoolStudent.findUnique({ where: { userId: user.id }, include: { school: { select: { id: true, name: true, active: true } } } }),
     db.ambassadorProfile.findUnique({ where: { userId: user.id } }),
+    ensureSettingsTables()
+      .then(() => db.studentSettings.findUnique({ where: { userId: user.id }, select: { guardianEmail: true, guardian2Email: true } }))
+      .catch(() => null),
   ]);
   const courseIds = Array.from(new Set([...shortlistRows.map((r) => r.courseId), ...applicationRows.map((r) => r.courseId)]));
   const courses = courseIds.length ? await db.course.findMany({ where: { id: { in: courseIds } }, select: courseSelect }) : [];
@@ -104,6 +108,8 @@ export async function studentHomeService(user: AnyUser) {
     events: events.map((e) => ({ id: e.id, title: e.title, kind: e.kind, format: e.format, startsAt: e.startsAt, endsAt: e.endsAt })),
     school: link && !link.removedAt && link.school.active ? { id: link.school.id, name: link.school.name, needsNotice: !link.consentAt } : null,
     ambassador: !!ambassador?.active,
+    // 20 Dec 2026: once results are added, ask for a parent or guardian email until one is saved.
+    guardianPrompt: insights.resultsAdded && !settings?.guardianEmail && !settings?.guardian2Email,
   });
 }
 
@@ -251,6 +257,8 @@ export async function parentUnlockService(token: unknown, input: Record<string, 
   // Come back to the same career's courses, so the parent sees them unlock.
   const career = typeof input?.career === 'string' && /^[A-Za-z][A-Za-z /-]{0,39}$/.test(input.career) ? input.career : '';
   const back = `${siteUrl()}/report/${encodeURIComponent(token as string)}?unlocked=1${career ? `&career=${encodeURIComponent(career)}` : ''}`;
-  const r = await initializeParentUnlock(userId, email, back);
+  // 3 months (default) or a full year, chosen on the unlock card (20 Dec 2026).
+  const plan = input?.plan === 'YEARLY' ? 'YEARLY' : 'QUARTERLY';
+  const r = await initializeParentUnlock(userId, email, back, plan);
   return r.ok ? ok(r.data, r.message) : fail(r.status || 500, r.message);
 }
