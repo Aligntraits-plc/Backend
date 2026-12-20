@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import {
   createUser,
   getUserByEmail,
+  findAccountByEmail,
   getUserById,
   updateUser,
 } from '../models/userModel';
@@ -72,7 +73,7 @@ const loginAdminService = async ({
         : { ok: false, status: 401, message: 'Login failed', errors: [{ message: WRONG_DETAILS }] };
     };
 
-    const user = await getUserByEmail(email);
+    const user = await findAccountByEmail(email);
     if (!user || !user.password) return wrong();
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid || !STAFF_ROLES.includes(user.role)) return wrong();
@@ -246,7 +247,7 @@ const loginService = async ({
         : { ok: false, status: 401, message: 'Login failed', errors: [{ message: WRONG_DETAILS }] };
     };
 
-    const user = await getUserByEmail(email);
+    const user = await findAccountByEmail(email);
     if (!user) return wrong();
 
     // Accounts made by the quiz, a check or a payment have no password yet.
@@ -442,9 +443,13 @@ const requestResetService = async (rawEmail: string) => {
       };
     }
 
-    const user = await getUserByEmail(email);
-    if (!user) return generic;
-    if (await tooManyRecentEmails(email)) return generic;
+    const found = await findAccountByEmail(email);
+    if (!found) return generic;
+    const user = found;
+    // The link carries the email as saved on the account, so the reset step
+    // finds it however it was typed here.
+    const savedEmail = user.email;
+    if (await tooManyRecentEmails(savedEmail)) return generic;
 
     const otp = generateOTP(12);
     const expirationTime = new Date(Date.now() + 7 * 60 * 1000); // 7 minutes
@@ -453,13 +458,13 @@ const requestResetService = async (rawEmail: string) => {
     await saveEmailVerificationToken({
       id: '',
       otp: encryptedToken,
-      email,
+      email: savedEmail,
       expirationTime,
     });
 
     const emailRes = await sendResetPasswordEmail({
       name: user.firstname || 'there',
-      email,
+      email: savedEmail,
       token: otp,
     });
     if (!emailRes.ok) {

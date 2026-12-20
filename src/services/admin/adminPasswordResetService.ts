@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { getUserByEmail, updateUser } from '../../models/userModel';
+import { getUserByEmail, findAccountByEmail, updateUser } from '../../models/userModel';
 import {
   getEmailVerificationTokenByEmail,
   saveEmailVerificationToken,
@@ -11,12 +11,14 @@ import MessageResponse from '../../types/messageResponse';
 import { isStaffLogin } from '../roles';
 
 const requestAdminResetService = async (
-  email: string
+  typedEmail: string
 ): Promise<MessageResponse> => {
-  const user = await getUserByEmail(email);
+  const user = await findAccountByEmail(typedEmail);
   if (!user || !isStaffLogin(user)) {
     throw new Error('Admin does not exist');
   }
+  // Use the email as saved on the account, so the link works however it was typed.
+  const email = user.email;
 
   const otp = generateOTP(12);
   const expirationTime = new Date(Date.now() + 7 * 60 * 1000); // 7 minutes

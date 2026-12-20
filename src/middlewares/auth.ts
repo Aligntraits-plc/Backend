@@ -51,17 +51,16 @@ export const counsellorLoginRequired = requireRoles(['COUNSELLOR'], 'Access deni
 /** Partner university staff only (the university portal). */
 export const universityLoginRequired = requireRoles(['UNIVERSITY'], 'Access denied, not a university account');
 
-export const preventLoggedUser = (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) return next(); // No token, proceed
-
-  const token = authHeader.split(' ')[1] ?? '';
-  try {
-    jwt.verify(token, process.env.JWT_SECRET as string);
-    return res.status(401).send('Access denied, already logged in');
-  } catch (err) {
-    return next(); // Invalid token, proceed as if not logged in
-  }
+/*
+  Sign in, sign up and password reset routes. A browser that is already signed
+  in (for example an admin testing the school portal on the same laptop) used
+  to be refused here with "already logged in", which the pages showed as a
+  wrong password. Now the old login is simply ignored: signing in again
+  replaces it on the page.
+*/
+export const preventLoggedUser = (req: Request, _res: Response, next: NextFunction) => {
+  delete req.headers.authorization;
+  next();
 };
 
 // Uses the login when there is a valid one, and carries on as a visitor when

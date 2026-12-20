@@ -49,6 +49,21 @@ const getUserByEmail = async (email: string) => {
   }
 };
 
+/*
+  For sign in and password reset: finds the account whatever capital letters
+  or spaces were typed around the email. Exact match first (the common case),
+  then a case-insensitive match, so older accounts saved with capitals still work.
+*/
+const findAccountByEmail = async (raw: unknown) => {
+  const email = typeof raw === 'string' ? raw.trim() : '';
+  if (!email) return null;
+  const exact = await getUserByEmail(email);
+  if (exact) return exact;
+  return db.user.findFirst({
+    where: { email: { equals: email, mode: 'insensitive' } },
+  });
+};
+
 const getUserById = async (userId: string) => {
   const maxRetries = 3;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -122,4 +137,4 @@ const deleteUser = async (id: string) => {
   }
 };
 
-export { createUser, getUserByEmail, getUserById, updateUser, deleteUser };
+export { createUser, getUserByEmail, findAccountByEmail, getUserById, updateUser, deleteUser };

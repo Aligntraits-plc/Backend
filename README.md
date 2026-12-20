@@ -1,55 +1,29 @@
-# AlignTraits backend update, 4 December 2026
+# AlignTraits backend: sign in fix (19 Dec 2026)
 
-Replaces the 3 December zip and every earlier one: it holds all backend changes since the code
-now on GitHub. If you already pushed the 3 December zip, this one is still safe to unzip on top.
-Unzip at the root of the Backend repository (35 files plus docs/) and push.
-Push this BEFORE the frontend. Nothing to delete. Payment code is not changed.
+Backend only. No database changes, no wording or design changes. The frontend does not need a new deploy.
 
-## What happens at the first start after deploy
-* New tables are created when first needed: financial_interests, referral_partners,
-  partner_referrals, partner_payouts, news_sources, news_items, exam_questions,
-  exam_attempts, exam_seen, school_flags, user_last_seen, app_flags.
-* One results record per student: duplicates are merged (originals copied to
-  academic_records_merged first), then a unique rule stops new duplicates.
-* Once only: 50 starter practice questions (English, Mathematics, Physics, Chemistry,
-  Biology), 4 news sources and 6 real news stories with summaries are added, and the UTME
-  2027 and WASSCE 2027 events get the latest facts. Each runs one time (recorded in app_flags).
-* A minute after start, and every 6 hours, the news sources are fetched. New headlines wait
-  in Admin, Community, News. Set NEWS_FETCH=off on Railway to stop this.
+## What was wrong
+1. A browser that was already signed in to AlignTraits (for example you on the admin panel) was refused by the server on every sign in and forgot password request with "Access denied, already logged in". The school portal showed this as "Incorrect email or password", and forgot password silently sent nothing.
+2. Staff sign in and staff forgot password looked for the email exactly as typed. A capital letter or a space (phones often add one after a suggested email) meant the account was not found.
 
-## New on 4 December
-* Practice exams list every Nigerian senior secondary subject the exam offers
-  (src/services/practiceExam/subjects.ts). A subject with no questions yet comes back with 0
-  and shows as "Coming soon".
-* At least 40 questions a subject in every mode. Exam mode keeps the real paper: JAMB 60 for
-  Use of English and 40 for each other subject (180 for four), WAEC 50 a subject. Until the
-  bank holds that many, a try uses what there is and the setup screen says so.
-* The question upload tidies subject names ("Use of English" and "English Language" become
-  English, "Principles of Accounts" becomes Financial Accounting, CRS, IRS and so on).
+## Files (copy into the backend repo at the same paths, replacing the old ones)
+1. src/middlewares/auth.ts
+   Sign in, sign up and password reset routes now ignore an old login in the browser instead of refusing. Signing in again simply replaces it. Applies to students, counsellors, university staff and admins.
+2. src/models/userModel.ts
+   New findAccountByEmail: finds the account whatever capitals or spaces were typed. Exact match first, then a case-insensitive match, so older accounts saved with capitals still work.
+3. src/services/authService.ts
+   Student sign in, staff sign in and student forgot password use findAccountByEmail. The reset link carries the email as saved on the account.
+4. src/services/admin/adminPasswordResetService.ts
+   Staff forgot password uses findAccountByEmail and the saved email.
 
-## From 3 December
-* Referral partners (src/services/partnerService.ts). Link aligntraits.com/p/SLUG. First link
-  wins and never changes; students never see it. 30% of each student's FIRST monthly Local or
-  Global payment, read from the transactions table. Payouts recorded by admins. Monthly
-  statements.
-* Partner school insights (schoolInsightsService.ts): health, alerts, a page per school.
-  Counsellor "last seen" is recorded from today (auth middleware, at most hourly).
-* Education news (newsService.ts): approved sources, admin publishes with a summary.
-* Practice exams (practiceExam/): question bank, shuffled tries, server clock, marking,
-  review, and a what-if on course matches with the practice score (nothing saved).
-* Ambassador flags (schoolFlagService.ts): a school ambassador flags a message's author in
-  the school channel; the counsellor keeps or removes. Only counsellors give school codes.
-* From 2 December: financial interest lists, one results record, school code rule, security
-  batch, high scorer change.
-* All routes are listed at the top of src/routes/growthRoutes.ts.
+## Checked (11 of 11 pass)
+- Already signed in browser is no longer refused, and the old login is dropped from the request
+- Counsellor signs in, also as "Tosin@Gmail.com " with capitals and a space
+- Older admin saved with capitals signs in typed in small letters
+- Wrong password still refused; a student still cannot use the staff sign in
+- Staff forgot password finds the account with capitals and a space; unknown emails still get nothing
+- Student signs in with a capital letter; student forgot password uses the saved address
+- Type check: no new errors
 
-## Adding practice questions
-docs/practice-questions-template.csv shows the columns. The upload route is
-POST /api/v1/admin/exams/questions (content team; add ?confirm=1 to save). An admin screen for
-it still needs a design: see the review doc.
-
-## Checks run
-* Type check: no new errors (the 7 older ones are unchanged).
-* Unit tests: practice exam picking, shuffling and marking, CSV and news feed reading
-  25 of 25 (new: 40 a subject, the 180 paper, the subject list, name tidying); practice score what-if 6 of 6; course picking 10 of 10; results merge 9 of 9.
-* The new tables' SQL ran twice on Postgres 16 with no errors.
+## Deploy
+Commit the 4 files and push. Railway redeploys the backend. Then sign in at aligntraits.com/school-portal/login from the same browser you use for the admin panel.
