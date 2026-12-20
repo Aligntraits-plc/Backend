@@ -1051,6 +1051,11 @@ model StudentSettings {
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
+  guardianEmail    String? // 20 Dec 2026: parent report and receipts go here when shared
+  guardian2Name     String?
+  guardian2Relation String?
+  guardian2Phone    String?
+  guardian2Email    String?
   utmeYear         Int?
   olevelStatus     String? // OUT or AWAITING
   olevelYear       Int?

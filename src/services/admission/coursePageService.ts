@@ -36,7 +36,7 @@ import { checkCourse, courseRequirements, OLEVEL_GRADES } from './admissionRules
 import { CHANCE_CAP, CHANCE_FLOOR, chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf, TIER_LABELS, type Tier } from './chance';
 import { rankingOf, schoolDataFor } from './admissionDataService';
 import { getPredicted, predictedExamsFor } from './predictedResults';
-import { hasJamb, loadCourses, paid, realExams, SCHOOL_TYPE, scoreCourses, yearOneCost } from './courseMatchService';
+import { hasJamb, loadCoursesByExactTitle, paid, realExams, SCHOOL_TYPE, scoreCourses, yearOneCost } from './courseMatchService';
 import { livePartnerCourses, studentStatus } from '../university/core';
 import { canonicalSubject, SUBJECTS } from '../practiceExam/subjects';
 
@@ -106,10 +106,22 @@ export async function coursePageService(me: Me, courseId: string) {
   await Promise.all([ensureRolesTables(), ensureFormsTables()]);
   const c = await db.course.findUnique({ where: { id: courseId }, select: courseSelect });
   if (!c) return fail(404, 'Course not found.');
-  const account = await db.user.findUnique({ where: { id: me.id }, select: { email: true, payment_plan: true, payment_plan_expires_at: true } });
-  const subscribed = paid(account);
   const req = courseRequirements(c as any);
-  const data = (await schoolDataFor([c.university.id])).get(c.university.id);
+  // Everything that only needs the course runs at the same time (20 Dec 2026: the page
+  // used to wait for about 12 lookups one after another).
+  const [account, dataMap, found, liveMap, slot, application, savers, trackers, sameTitle] = await Promise.all([
+    db.user.findUnique({ where: { id: me.id }, select: { email: true, payment_plan: true, payment_plan_expires_at: true } }),
+    schoolDataFor([c.university.id]),
+    examsFor(me.id, req),
+    livePartnerCourses([c.id]),
+    db.shortlistItem.findFirst({ where: { userId: me.id, courseId: c.id }, select: { tier: true } }),
+    db.studentApplication.findUnique({ where: { userId_courseId: { userId: me.id, courseId: c.id } } }),
+    db.shortlistItem.findMany({ where: { courseId: c.id }, select: { userId: true } }),
+    db.studentApplication.findMany({ where: { courseId: c.id }, select: { userId: true } }),
+    loadCoursesByExactTitle(c.title),
+  ]);
+  const subscribed = paid(account);
+  const data = dataMap.get(c.university.id);
   const rank = rankingOf(data);
 
   // JAMB: the school's cut-off and our target.
@@ -135,7 +147,6 @@ export async function coursePageService(me: Me, courseId: string) {
   }));
 
   // The student's chance (subscribed, with results).
-  const found = await examsFor(me.id, req);
   let chance: Chance;
   let tier: Tier | null = null;
   let fits = false;
@@ -164,11 +175,13 @@ export async function coursePageService(me: Me, courseId: string) {
   }
 
   // Easy apply: partner universities only, and only for a student whose results fit.
-  const live = (await livePartnerCourses([c.id])).get(c.id) || null;
+  const live = liveMap.get(c.id) || null;
   let partner: null | { uniCourseId: string; university: string; closesOn: string | null; applied: string | null; canApply: boolean; reason: string | null } = null;
   if (live) {
-    const uc = await db.uniCourse.findUnique({ where: { id: live.uniCourseId }, select: { closesOn: true } });
-    const app = await db.uniApplication.findUnique({ where: { uniCourseId_userId: { uniCourseId: live.uniCourseId, userId: me.id } } });
+    const [uc, app] = await Promise.all([
+      db.uniCourse.findUnique({ where: { id: live.uniCourseId }, select: { closesOn: true } }),
+      db.uniApplication.findUnique({ where: { uniCourseId_userId: { uniCourseId: live.uniCourseId, userId: me.id } } }),
+    ]);
     const applied = app && app.status !== 'WITHDRAWN' ? studentStatus(app) : null;
     const closed = !!uc?.closesOn && uc.closesOn < new Date().toISOString().slice(0, 10);
     const reason = closed
@@ -189,21 +202,17 @@ export async function coursePageService(me: Me, courseId: string) {
     partner = { uniCourseId: live.uniCourseId, university: live.university, closesOn: uc?.closesOn || null, applied, canApply: !reason, reason };
   }
 
-  // Saved state, and how many students saved or track it.
-  const [slot, application, savers, trackers, interests] = await Promise.all([
-    db.shortlistItem.findFirst({ where: { userId: me.id, courseId: c.id }, select: { tier: true } }),
-    db.studentApplication.findUnique({ where: { userId_courseId: { userId: me.id, courseId: c.id } } }),
-    db.shortlistItem.findMany({ where: { courseId: c.id }, select: { userId: true } }),
-    db.studentApplication.findMany({ where: { courseId: c.id }, select: { userId: true } }),
-    account?.email ? db.financialInterest.findMany({ where: { email: account.email.trim().toLowerCase(), type: { in: [...FUNDING_TYPES] } }, select: { type: true } }) : Promise.resolve([]),
-  ]);
+  // How many students saved or track it.
   const savedBy = new Set([...savers, ...trackers].map((r) => r.userId)).size;
 
-  // The same course at other schools (subscribed with results only).
+  // Funding interest and the same course at other schools (subscribed with results only), together.
+  const same = subscribed && found.mode ? sameTitle.filter((x) => x.id !== c.id) : [];
+  const [interests, scored] = await Promise.all([
+    account?.email ? db.financialInterest.findMany({ where: { email: account.email.trim().toLowerCase(), type: { in: [...FUNDING_TYPES] } }, select: { type: true } }) : Promise.resolve([] as { type: string }[]),
+    same.length ? scoreCourses(same, found.mode === 'predicted' ? null : found.exams, found.predicted, '') : Promise.resolve([] as Awaited<ReturnType<typeof scoreCourses>>),
+  ]);
   let others: { courseId: string; title: string; school: string; schoolType: string; tier: Tier; tierLabel: string; chance: number; yearOneCost: number | null }[] = [];
-  if (subscribed && found.mode) {
-    const same = (await loadCourses([c.title])).filter((x) => x.id !== c.id && x.title.trim().toLowerCase() === c.title.trim().toLowerCase());
-    const scored = await scoreCourses(same, found.mode === 'predicted' ? null : found.exams, found.predicted, '');
+  if (scored.length) {
     const pickOne = (t: Tier) => scored.filter((m) => m.tier === t).sort((a, b) => a.rankOrder - b.rankOrder || b.chance - a.chance)[0];
     others = (['realistic', 'safety', 'reach'] as Tier[])
       .map(pickOne)

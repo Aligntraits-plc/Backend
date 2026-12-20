@@ -1,29 +1,45 @@
-# AlignTraits backend: sign in fix (19 Dec 2026)
+# AlignTraits backend update (20 Dec 2026)
 
-Backend only. No database changes, no wording or design changes. The frontend does not need a new deploy.
+Backend first. Safe to deploy on its own: the website and app keep working as today until the frontend zip for these features goes live. The database tables and columns are added automatically on first use. There's nothing to run by hand.
 
-## What was wrong
-1. A browser that was already signed in to AlignTraits (for example you on the admin panel) was refused by the server on every sign in and forgot password request with "Access denied, already logged in". The school portal showed this as "Incorrect email or password", and forgot password silently sent nothing.
-2. Staff sign in and staff forgot password looked for the email exactly as typed. A capital letter or a space (phones often add one after a suggested email) meant the account was not found.
+## What's in it
 
-## Files (copy into the backend repo at the same paths, replacing the old ones)
-1. src/middlewares/auth.ts
-   Sign in, sign up and password reset routes now ignore an old login in the browser instead of refusing. Signing in again simply replaces it. Applies to students, counsellors, university staff and admins.
-2. src/models/userModel.ts
-   New findAccountByEmail: finds the account whatever capitals or spaces were typed. Exact match first, then a case-insensitive match, so older accounts saved with capitals still work.
-3. src/services/authService.ts
-   Student sign in, staff sign in and student forgot password use findAccountByEmail. The reset link carries the email as saved on the account.
-4. src/services/admin/adminPasswordResetService.ts
-   Staff forgot password uses findAccountByEmail and the saved email.
+1. **Course page loads faster** (no change to what it shows)
+   - src/services/admission/coursePageService.ts, src/services/admission/courseMatchService.ts
+   - The page used to wait for about 12 database lookups one after another. They now run at the same time.
+   - "Same course at other schools" used to load up to 4,000 courses whose name or category contained the course name. It now loads only that exact course name.
 
-## Checked (11 of 11 pass)
-- Already signed in browser is no longer refused, and the old login is dropped from the request
-- Counsellor signs in, also as "Tosin@Gmail.com " with capitals and a space
-- Older admin saved with capitals signs in typed in small letters
-- Wrong password still refused; a student still cannot use the staff sign in
-- Staff forgot password finds the account with capitals and a space; unknown emails still get nothing
-- Student signs in with a capital letter; student forgot password uses the saved address
-- Type check: no new errors
+2. **School tab, Explore courses** (used by the new School tab in the frontend zip)
+   - src/services/admission/exploreService.ts (new), src/routes/careerPathRoutes.ts
+   - GET /api/v1/career/explore?q=&field=&state=&type=&maxCost=&tier=&partner=&sort=&page=
+   - Search by course or university name.
+   - Filters: field of study, state, university type, year one cost, my chance, partner universities only.
+   - Sort: best chance, lowest cost, ranking, A to Z. 12 courses a page.
+   - Each course shows the student's chance when they are subscribed and have results. Otherwise it says why not: locked, add your results, or not a fit yet.
+
+3. **Finances switch for the website**
+   - src/services/siteSettingsService.ts (new), src/routes/siteSettingsRoutes.ts (new), src/api/index.ts
+   - GET /api/v1/site-settings (public), GET and PUT /api/v1/admin/site-settings (admins only).
+   - Finances is ON until an admin turns it off. Each change records who made it and when.
+   - New table site_settings, created automatically.
+
+4. **Parents and guardians**
+   - src/services/studentSettingsService.ts, src/services/settingsTables.ts, prisma/schema.prisma
+   - Adds an email for the first parent or guardian, plus an optional second parent or guardian (name, relationship, phone, email).
+   - The email must be a real address and can't be the student's own email.
+   - The second guardian needs a name, and removing it clears all their details.
+   - Five new columns on student_settings, added automatically.
+
+5. **School plan ends when a student leaves their school**
+   - src/services/partnerSchoolService.ts
+   - When a student removes their school in Settings, the plan the school paid for now ends, as it already did when a counsellor removes them.
+   - In both cases the student gets an email "Your school plan on AlignTraits has ended" with a link to see plans.
+   - A plan the student or a parent paid for is never touched.
+
+## Checked
+- 33 new checks pass: explore (search, every filter, sorting, locked, no results, not a fit, saved, pages), switch, guardians, leaving a school.
+- Earlier checks still pass: course page 37 of 37, practice exams 63 of 63, sign in 11 of 11.
+- Type check: no new errors.
 
 ## Deploy
-Commit the 4 files and push. Railway redeploys the backend. Then sign in at aligntraits.com/school-portal/login from the same browser you use for the admin panel.
+Copy the files to the same paths, commit and push. Railway redeploys.

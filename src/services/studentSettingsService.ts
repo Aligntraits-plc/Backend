@@ -155,6 +155,11 @@ export async function getStudentSettingsService(me: AnyUser) {
       guardianName: s.guardianName || '',
       guardianRelation: s.guardianRelation || '',
       guardianPhone: s.guardianPhone || '',
+      guardianEmail: s.guardianEmail || '',
+      guardian2Name: s.guardian2Name || '',
+      guardian2Relation: s.guardian2Relation || '',
+      guardian2Phone: s.guardian2Phone || '',
+      guardian2Email: s.guardian2Email || '',
     },
     school,
     academics,
@@ -209,10 +214,30 @@ export async function saveStudentProfileService(me: AnyUser, body: Record<string
   if (guardianName && !nameOk(guardianName)) errors.guardianName = 'Use letters only.';
   if (guardianPhone && phone && guardianPhone === phone) errors.guardianPhone = 'Use a different number from your own.';
 
+  // Guardian emails (optional) and the optional second parent or guardian.
+  const ownEmail = String(me.email || '').trim().toLowerCase();
+  const emailOf = (v: unknown, key: string) => {
+    const t = text(v, 120).toLowerCase();
+    if (!t) return null;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t)) errors[key] = 'Enter an email address, for example parent@gmail.com.';
+    else if (t === ownEmail) errors[key] = 'Use your parent or guardian\'s email, not your own.';
+    return t;
+  };
+  const guardianEmail = emailOf(body.guardianEmail, 'guardianEmail');
+  const guardian2Name = text(body.guardian2Name, 80);
+  const guardian2Relation = pick(body.guardian2Relation, RELATIONS, 'guardian2Relation', 'a relationship');
+  const guardian2Phone = phoneOf(body.guardian2Phone, 'guardian2Phone');
+  const guardian2Email = emailOf(body.guardian2Email, 'guardian2Email');
+  if (guardian2Name && !nameOk(guardian2Name)) errors.guardian2Name = 'Use letters only.';
+  if (!guardian2Name && (guardian2Relation || guardian2Phone || guardian2Email)) errors.guardian2Name = 'Enter their full name.';
+  if (guardian2Phone && phone && guardian2Phone === phone) errors.guardian2Phone = 'Use a different number from your own.';
+  if (guardian2Email && guardianEmail && guardian2Email === guardianEmail) errors.guardian2Email = 'This is the same email as the first parent or guardian.';
+
   if (Object.keys(errors).length) return fail(400, 'Check the highlighted answers.', { fields: errors });
 
   await db.user.update({ where: { id: me.id }, data: { firstname, lastname, dob, region: stateLive, contactNumber: phone } });
-  const data = { middleName: middleName || null, classLevel, classArm, stateOfOrigin, whatsappSame: body.whatsappSame !== false, guardianName: guardianName || null, guardianRelation, guardianPhone };
+  const data = { middleName: middleName || null, classLevel, classArm, stateOfOrigin, whatsappSame: body.whatsappSame !== false, guardianName: guardianName || null, guardianRelation, guardianPhone,
+    guardianEmail, guardian2Name: guardian2Name || null, guardian2Relation: guardian2Name ? guardian2Relation : null, guardian2Phone: guardian2Name ? guardian2Phone : null, guardian2Email: guardian2Name ? guardian2Email : null };
   await db.studentSettings.upsert({ where: { userId: me.id }, update: data, create: { userId: me.id, ...data } });
   const fresh = await getStudentSettingsService(me);
   return { ...fresh, message: 'Profile saved' };

@@ -93,6 +93,26 @@ export async function loadCourses(keywords: string[]) {
   });
 }
 
+/** The same course title at every school (exact title, any letter case). Much lighter than loadCourses. */
+export async function loadCoursesByExactTitle(title: string) {
+  return db.course.findMany({
+    where: { title: { equals: title.trim(), mode: 'insensitive' } },
+    select: {
+      id: true,
+      title: true,
+      price: true,
+      currency: true,
+      acceptanceFee: true,
+      acceptanceFeeCurrency: true,
+      jambCutOffMark: true,
+      duration: true,
+      ...EXAM_FIELDS_SELECT,
+      university: { select: { id: true, name: true, schoolType: true, region: true } },
+    },
+    take: 400,
+  });
+}
+
 export const SCHOOL_TYPE: Record<string, string> = { FEDERAL_UNIVERSITY: 'Federal', PRIVATE_UNIVERSITY: 'Private', PUBLIC_UNIVERSITY: 'State' };
 
 /** Year one cost: tuition plus acceptance fee, only when both are in naira and a fee is listed. */

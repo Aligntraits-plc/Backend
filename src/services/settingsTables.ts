@@ -32,6 +32,12 @@ const STATEMENTS = [
   `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "budgetCovers" TEXT`,
   `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "whoPays" TEXT`,
   `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "wantsNelfund" BOOLEAN NOT NULL DEFAULT false`,
+  // Parents and guardians (20 Dec 2026): an email for the first, and an optional second guardian.
+  `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "guardianEmail" TEXT`,
+  `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "guardian2Name" TEXT`,
+  `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "guardian2Relation" TEXT`,
+  `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "guardian2Phone" TEXT`,
+  `ALTER TABLE "student_settings" ADD COLUMN IF NOT EXISTS "guardian2Email" TEXT`,
   `CREATE TABLE IF NOT EXISTS "scholarships" (
     "id" TEXT NOT NULL,
     "slug" TEXT NOT NULL,

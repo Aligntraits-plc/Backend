@@ -323,12 +323,42 @@ export async function acknowledgeSchoolNoticeService(user: AnyUser) {
   return ok({ needsNotice: false });
 }
 
+/*
+  When a student is no longer with a school (they removed it, or the counsellor removed
+  them), the school-paid plan ends and they go back to the free plan (20 Dec 2026).
+  Plans the student or a parent paid for are never touched (see revokeSchoolCoverage).
+*/
+async function tellSchoolPlanEnded(userId: string, schoolName: string, byCounsellor: boolean) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, firstname: true } });
+  if (!u?.email) return;
+  await sendNotice({
+    to: u.email,
+    subject: 'Your school plan on AlignTraits has ended',
+    name: u.firstname || 'there',
+    headline: 'Your school plan has ended',
+    lines: [
+      byCounsellor
+        ? `${schoolName} has removed you from its list on AlignTraits, so the plan your school paid for has ended.`
+        : `You removed ${schoolName} from your profile, so the plan your school paid for has ended.`,
+      'Your results, saved courses and report are still in your account. Subscribe to see your chances again and keep using practice exams.',
+    ],
+    ctaUrl: `${siteUrl()}/dashboard/settings/subscription`,
+    ctaLabel: 'See plans',
+  });
+}
+
 export async function leaveMySchoolService(user: AnyUser) {
   await ensureRolesTables();
-  const link = await db.partnerSchoolStudent.findUnique({ where: { userId: user.id } });
+  const link = await db.partnerSchoolStudent.findUnique({ where: { userId: user.id }, include: { school: { select: { name: true } } } });
   if (!link || link.removedAt) return ok({ school: null }, 'You have no school set');
   await leaveSchoolChannel(user.id, link.schoolId);
   await db.partnerSchoolStudent.delete({ where: { userId: user.id } });
+  // Leaving the school also ends the plan the school paid for.
+  const ended = await revokeSchoolCoverage(link.schoolId, user.id);
+  if (ended) {
+    await tellSchoolPlanEnded(user.id, link.school?.name || 'Your school', false);
+    return ok({ school: null, schoolPlanEnded: true }, 'Your school has been removed from your profile. The plan your school paid for has ended.');
+  }
   return ok({ school: null }, 'Your school has been removed from your profile');
 }
 
@@ -579,7 +609,7 @@ export async function portalRemoveStudentService(user: AnyUser, studentId: unkno
   await db.partnerSchoolStudent.update({ where: { userId: link.userId }, data: { removedAt: new Date() } });
   await leaveSchoolChannel(link.userId, school.id);
   // Removing a student also takes back the school's code from them (see revokeSchoolCoverage).
-  await revokeSchoolCoverage(school.id, link.userId);
+  if (await revokeSchoolCoverage(school.id, link.userId)) await tellSchoolPlanEnded(link.userId, school.name, true);
   return ok({ id: link.userId }, 'Removed from your school. They can no longer see your school channel.');
 }
 
