@@ -13,6 +13,7 @@ import { ensureRolesTables } from './services/rolesTables';
 import { ensureUniversityTables } from './services/university/universityTables';
 import { ensureOneRecordPerStudent } from './services/academicRecordStore';
 import { startNewsSchedule } from './services/newsService';
+import { startAutomationSchedule } from './services/automation/service';
 
 require('dotenv').config();
 
@@ -48,6 +49,7 @@ ensureUniversityTables().catch(() => undefined);
 ensureOneRecordPerStudent();
 // Education news: fetch approved sources every 6 hours (admins publish what students see).
 startNewsSchedule();
+startAutomationSchedule();
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);

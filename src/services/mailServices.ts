@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { demoFields } from './demoVideos';
 import dotenv from 'dotenv';
 import path from 'path';
 import { render } from 'ejs';
@@ -23,6 +24,8 @@ const getResend = (): Resend | null => {
 if (!process.env.RESEND_API_KEY) {
   console.error('RESEND_API_KEY is not set. Emails will not be sent.');
 }
+
+const STUDENT_DEMO_TEMPLATES = ['welcomeEmail', 'welcome-unverified-email'];
 
 export const sendMail = async ({
   from = 'Aligntraits <no-reply@aligntraits.com>',
@@ -50,7 +53,9 @@ export const sendMail = async ({
       path.join('src', 'views', 'email', `${templateName}.ejs`),
       'utf8'
     );
-    const html = render(template, { ...templateInfo });
+    // Welcome emails carry the student demo (21 Dec 2026).
+    const demo = STUDENT_DEMO_TEMPLATES.includes(templateName) && !templateInfo?.demoUrl ? demoFields('student') : {};
+    const html = render(template, { ...demo, ...templateInfo });
 
     const { data, error } = await resend.emails.send({
       from,
@@ -83,7 +88,7 @@ export const sendMail = async ({
 
 // old Function to send an email using Resend
 // export const sendMail = async ({
-//   from = 'Aligntraits <no-reply@aligntrait.com>',
+//   from = 'Aligntraits <no-reply@aligntraits.com>',
 //   recipients,
 //   subject,
 //   templateName,

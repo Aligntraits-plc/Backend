@@ -30,6 +30,7 @@ import RolesRoutes from '../routes/rolesRoutes';
 import GrowthRoutes from '../routes/growthRoutes';
 import UniversityRoutes from '../routes/universityRoutes';
 import SiteSettingsRoutes from '../routes/siteSettingsRoutes';
+import AutomationRoutes from '../routes/automationRoutes';
 
 const router = express.Router();
 
@@ -72,5 +73,6 @@ router.use('/', UniversityRoutes);
 router.use('/', RolesRoutes);
 // Website switches: Finances on or off (20 Dec 2026)
 router.use('/', SiteSettingsRoutes);
+router.use('/', AutomationRoutes);
 
 export default router;

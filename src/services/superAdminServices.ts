@@ -332,6 +332,7 @@ export const getUsersByAdminService = async () => {
       role: {
         notIn: excludedRoles as any, // Exclude the specified admin roles
       },
+      id: { not: 'ally-aligntraits' }, // Ally, the AI assistant's account (21 Dec 2026)
     },
   });
 

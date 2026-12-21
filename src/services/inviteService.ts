@@ -100,6 +100,7 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
       ctaUrl: link,
       ctaLabel: 'Set up my account',
       footer: 'If you were not expecting this, you can ignore this email. Nothing happens until the link is opened.',
+      demo: 'university',
     });
   }
   if (row.role === 'COUNSELLOR') {
@@ -120,6 +121,7 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
       ctaUrl: link,
       ctaLabel: 'Set up my counsellor account',
       footer: 'If you were not expecting this, you can ignore this email. Nothing happens until the link is opened.',
+      demo: 'counsellor',
     });
   }
   return sendNotice({
@@ -133,6 +135,7 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
     ctaUrl: link,
     ctaLabel: 'Accept invitation',
     footer: 'If you were not expecting this, you can ignore this email. Nothing happens until the link is opened.',
+    ...(row.role === 'AMBASSADOR' ? { demo: 'ambassador' as const } : {}),
   });
 }
 

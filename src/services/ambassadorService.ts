@@ -288,6 +288,7 @@ export async function adminMakeAmbassadorService(admin: AnyUser, rawEmail: unkno
     ],
     ctaUrl: `${siteUrl()}/dashboard/ambassador`,
     ctaLabel: 'Open my ambassador page',
+    demo: 'ambassador',
   });
   return ok({ id: user.id, code: profile.code }, `${user.firstname || 'The student'} is now an ambassador`);
 }

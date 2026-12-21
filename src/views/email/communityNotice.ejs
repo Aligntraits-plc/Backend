@@ -48,10 +48,22 @@
         <% if (secondaryUrl) { %>
         <p style="margin:0 0 20px;font-size:14px;"><a href="<%= secondaryUrl %>" style="color:#0071ed;"><%= secondaryLabel %></a></p>
         <% } %>
-        <p style="margin:24px 0 0;font-size:15px;line-height:24px;">The AlignTraits team</p>
+        <% if (typeof demoUrl !== 'undefined' && demoUrl) { %>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 8px;width:100%;border:1px solid #dbe4ee;border-radius:12px;">
+<tr>
+<td valign="top" style="width:132px;padding:0;"><a href="<%= demoUrl %>"><img src="<%= demoPoster %>" alt="Play the demo video" width="132" height="176" style="display:block;width:132px;height:176px;object-fit:cover;border-radius:11px 0 0 11px;border:0;"></a></td>
+<td valign="middle" style="padding:14px 16px;">
+<p style="margin:0 0 6px;font-size:16px;line-height:22px;font-weight:bold;color:#002650;"><%= demoLabel %></p>
+<p style="margin:0 0 12px;font-size:14px;line-height:21px;color:#33669d;"><%= demoText %> (<%= demoLength %>)</p>
+<a href="<%= demoUrl %>" style="display:inline-block;padding:10px 18px;background:#f6c648;color:#002650;text-decoration:none;border-radius:10px;font-size:15px;font-weight:bold;">&#9654; Watch demo</a>
+</td>
+</tr>
+</table>
+<% } %>
+<p style="margin:24px 0 0;font-size:15px;line-height:24px;">The AlignTraits team</p>
       </td>
     </tr>
   </table>
-  <p style="max-width:600px;margin:14px auto 0;font-size:12px;line-height:18px;color:#33669d;text-align:center;"><%= footer %></p>
+  <p style="max-width:600px;margin:14px auto 0;font-size:12px;line-height:18px;color:#33669d;text-align:center;"><%= footer %><% if (typeof footerLinkUrl !== 'undefined' && footerLinkUrl) { %> <a href="<%= footerLinkUrl %>" style="color:#33669d;text-decoration:underline;"><%= footerLinkLabel %></a><% } %></p>
 </body>
 </html>

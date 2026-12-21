@@ -1,5 +1,6 @@
 // Emails for Roles v1. They all use the plain "communityNotice" template.
 import { sendMail } from './mailServices';
+import { demoFields, DemoRole } from './demoVideos';
 
 export const siteUrl = () => (process.env.WEBSITE_URL || 'https://aligntraits.com').replace(/\/+$/, '');
 
@@ -17,6 +18,11 @@ type Notice = {
   ctaUrl?: string;
   ctaLabel?: string;
   footer?: string;
+  /** Adds the Watch demo block for this role (21 Dec 2026). */
+  demo?: DemoRole;
+  /** A link under the footer, such as "Stop these emails". */
+  footerLinkUrl?: string;
+  footerLinkLabel?: string;
 };
 
 /** Sends one notice. Returns false (and logs) when it could not be sent, never throws. */
@@ -39,6 +45,9 @@ export async function sendNotice(n: Notice): Promise<boolean> {
         secondaryUrl: '',
         secondaryLabel: '',
         footer: n.footer || 'You are getting this email because someone used this address on aligntraits.com.',
+        footerLinkUrl: n.footerLinkUrl || '',
+        footerLinkLabel: n.footerLinkLabel || '',
+        ...(n.demo ? demoFields(n.demo) : { demoUrl: '' }),
       },
     });
     return !!result?.ok;

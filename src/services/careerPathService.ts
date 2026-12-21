@@ -224,7 +224,7 @@ async function submitAnswersService(
       // Send welcome email if email is not verified && !updatedUser.emailVerified
       if (!updatedUser.emailVerified) {
         const welcomeEmailResult = await sendMail({
-          from: 'Aligntraits <no-reply@aligntrait.com>',
+          from: 'Aligntraits <no-reply@aligntraits.com>',
           recipients: [updatedUser.email],
           subject: 'Welcome to AlignTraits - Verify Your Email',
           templateName: 'welcome-unverified-email',
@@ -1017,7 +1017,7 @@ async function submitAnswersServiceServer(
         updatedUser.email
       );
       const welcomeEmailResult = await sendMail({
-        from: 'Aligntraits <no-reply@aligntrait.com>',
+        from: 'Aligntraits <no-reply@aligntraits.com>',
         recipients: [
           updatedUser.email === 'odionbeauty7@example.com'
             ? 'testuser@resend.dev'

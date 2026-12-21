@@ -1,3 +1,4 @@
+import { isAlly } from './automation/ally';
 import { db } from '../config/db';
 import { runOnce } from './growthTables';
 import { ensureCommunityTables } from './communityTables';
@@ -227,12 +228,14 @@ function presentMessage(m: MessageRow, me: AnyUser, reactions: ReactionSummary[]
     createdAt: m.createdAt,
     pinned: m.pinned,
     mine: m.userId === me.id,
-    author: {
-      name: displayName(m.user),
-      initials: initialsOf(m.user),
-      staff: m.fromStaff,
-      badge,
-    },
+    author: isAlly(m.userId)
+      ? { name: 'Ally', initials: 'AT', staff: false, badge: null, ally: true }
+      : {
+          name: displayName(m.user),
+          initials: initialsOf(m.user),
+          staff: m.fromStaff,
+          badge,
+        },
     reactions,
   };
 }
