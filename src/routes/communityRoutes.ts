@@ -76,6 +76,7 @@ router.post('/messages/:id/reactions', loginRequired, c.toggleReaction);
 router.post('/messages/:id/report', loginRequired, c.reportMessage);
 router.get('/team/messages', loginRequired, c.teamMessages);
 router.post('/team/messages', loginRequired, c.postTeamMessage);
+router.post('/team/person', loginRequired, c.askForPerson);
 router.get('/events', loginRequired, c.events);
 router.get('/events/:id', loginRequired, c.event);
 router.post('/events/:id/reminder', loginRequired, c.setReminder);

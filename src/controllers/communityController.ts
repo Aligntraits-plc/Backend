@@ -38,6 +38,7 @@ export const toggleReaction = handle((req) => community.toggleReactionService(me
 export const reportMessage = handle((req) => community.reportMessageService(me(req), req.params.id, req.body?.reason));
 export const teamMessages = handle((req) => community.teamMessagesService(me(req), { after: req.query.after }));
 export const postTeamMessage = handle((req) => community.postTeamMessageService(me(req), req.body?.body));
+export const askForPerson = handle((req) => community.askForPersonService(me(req)));
 export const events = handle((req) => community.listEventsService(me(req), { from: req.query.from, to: req.query.to }));
 export const event = handle((req) => community.getEventService(me(req), req.params.id));
 export const setReminder = handle((req) => community.setReminderService(me(req), req.params.id, true));

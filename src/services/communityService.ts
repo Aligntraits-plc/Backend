@@ -1,4 +1,5 @@
 import { isAlly } from './automation/ally';
+import { allyTeamOn, allyTeamReply, askForPerson, getFlags } from './automation/allyTeam';
 import { db } from '../config/db';
 import { runOnce } from './growthTables';
 import { ensureCommunityTables } from './communityTables';
@@ -662,6 +663,7 @@ export async function reportMessageService(user: AnyUser, id: unknown, reason: u
 
 type TeamRow = {
   id: string;
+  senderId?: string | null;
   body: string;
   createdAt: Date;
   fromStaff: boolean;
@@ -673,15 +675,18 @@ export const presentTeamMessage = (m: TeamRow) => ({
   body: m.body,
   createdAt: m.createdAt,
   fromStaff: m.fromStaff,
-  author: m.fromStaff
-    ? { name: m.sender ? `${m.sender.firstname} · AlignTraits team` : 'AlignTraits team', initials: 'AT' }
-    : { name: displayName(m.sender), initials: initialsOf(m.sender) },
+  author: isAlly(m.senderId)
+    ? { name: 'Ally', initials: 'AT', ally: true }
+    : m.fromStaff
+      ? { name: m.sender ? `${m.sender.firstname} · AlignTraits team` : 'AlignTraits team', initials: 'AT' }
+      : { name: displayName(m.sender), initials: initialsOf(m.sender) },
 });
 
 export async function teamMessagesService(user: AnyUser, query: { after?: unknown }) {
   await ensureCommunity();
   const thread = await db.communityTeamThread.findUnique({ where: { userId: user.id } });
-  if (!thread) return ok({ messages: [], serverTime: new Date() });
+  const allyOn = await allyTeamOn().catch(() => false);
+  if (!thread) return ok({ messages: [], serverTime: new Date(), ally: { on: allyOn, withTeam: false } });
   const after = parseDate(query.after);
   const rows = after
     ? await db.communityTeamMessage.findMany({
@@ -699,7 +704,8 @@ export async function teamMessagesService(user: AnyUser, query: { after?: unknow
         })
       ).reverse();
   await db.communityTeamThread.update({ where: { id: thread.id }, data: { studentReadAt: new Date() } });
-  return ok({ messages: rows.map(presentTeamMessage), serverTime: new Date() });
+  const flag = (await getFlags([thread.id]).catch(() => ({}) as Record<string, any>))[thread.id];
+  return ok({ messages: rows.map(presentTeamMessage), serverTime: new Date(), ally: { on: allyOn, withTeam: flag?.status === 'team' } });
 }
 
 export async function postTeamMessageService(user: AnyUser, rawBody: unknown) {
@@ -719,7 +725,18 @@ export async function postTeamMessageService(user: AnyUser, rawBody: unknown) {
     data: { threadId: thread.id, senderId: user.id, fromStaff: false, body },
     include: { sender: { select: { firstname: true, lastname: true } } },
   });
+  // Ally replies within a minute when it is on (21 Dec 2026). Runs in the background.
+  allyTeamReply(thread, { id: user.id, firstname: (user as any).firstname || '', lastname: (user as any).lastname || '' }, body, { delayMs: 8000 }).catch(() => undefined);
   return ok(presentTeamMessage(row), 'Sent to the AlignTraits team', 201);
+}
+
+/** The student tapped "I want a person" under one of Ally's replies. */
+export async function askForPersonService(user: AnyUser) {
+  await ensureCommunity();
+  const thread = await db.communityTeamThread.findUnique({ where: { userId: user.id } });
+  if (!thread) return fail(404, 'Send the team a message first.');
+  const r = await askForPerson(thread, { id: user.id, firstname: (user as any).firstname || '', lastname: (user as any).lastname || '' });
+  return ok(r, r.already ? 'The team already has your conversation.' : 'A person from the team will reply here.');
 }
 
 /* ----------------------------- Events ----------------------------- */

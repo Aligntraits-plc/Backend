@@ -79,6 +79,7 @@ export function startAutomationSchedule() {
   if (started || process.env.AUTOMATE_SCHEDULE === 'off') return;
   started = true;
   for (const f of FEATURES) {
+    if (f.event || !f.cron) continue;
     cron.schedule(f.cron, () => {
       runFeature(f.key).catch((e) => console.error(`Automate ${f.key} failed to start:`, e));
     }, { timezone: 'Africa/Lagos' });
@@ -240,6 +241,7 @@ export async function adminAutomationService() {
         what: f.what,
         whenOff: f.whenOff,
         drafts: f.drafts,
+        event: !!f.event,
         hasDefault: f.hasDefault,
         on: s.features[f.key].on,
         auto: s.features[f.key].auto,
@@ -249,6 +251,12 @@ export async function adminAutomationService() {
           items: r?.items || 0,
           drafts: made.length,
           approved: made.filter((d) => d.status === 'approved' || d.status === 'auto').length,
+          ...(f.key === 'allyTeam'
+            ? {
+                answered: made.filter((d) => (d.payload as any)?.action === 'answer').length,
+                handedOver: made.filter((d) => (d.payload as any)?.action === 'handover').length,
+              }
+            : {}),
         },
         lastRun: last ? { at: last.startedAt, status: last.status, error: last.error, mode: last.mode } : null,
         waiting: pending.filter((d) => d.feature === f.key).length,
@@ -307,6 +315,7 @@ export async function runNowService(key: unknown) {
   if (!(FEATURE_KEYS as readonly string[]).includes(String(key))) return fail(404, 'Unknown feature.');
   const s = await getSettings();
   const f = featureOf(String(key))!;
+  if (f.event) return fail(400, 'This feature runs when a message arrives.');
   if (!s.enabled && !f.hasDefault) return fail(400, 'Turn Automate on to run this feature.');
   // Runs in the background; the page shows the result under "Last run".
   runFeature(f.key, true).catch((e) => console.error('Run now failed:', e));

@@ -1,3 +1,4 @@
+import { clearFlag, getFlags } from './automation/allyTeam';
 import { db } from '../config/db';
 import { ensureCommunity, presentEvent, presentTeamMessage } from './communityService';
 import { notifyEventCancelled, sendTeamReplyEmail } from './communityMail';
@@ -369,7 +370,14 @@ export async function adminInboxService() {
       };
     })
   );
-  return ok(data);
+  // Ally's tags (21 Dec 2026): "Needs the team" (with the reason, urgent first) or "Ally answered".
+  const flags = await getFlags(data.map((d) => d.id)).catch(() => ({}) as Record<string, any>);
+  const tagged = data.map((d) => {
+    const f = flags[d.id];
+    return { ...d, ally: f ? { status: f.status as 'ally' | 'team', reason: f.reason as string | null, urgent: !!f.urgent } : null };
+  });
+  tagged.sort((a, b) => Number(!!b.ally?.urgent) - Number(!!a.ally?.urgent));
+  return ok(tagged);
 }
 
 export async function adminInboxThreadService(threadId: string) {
@@ -386,7 +394,9 @@ export async function adminInboxThreadService(threadId: string) {
     include: { sender: { select: { firstname: true, lastname: true } } },
   });
   await db.communityTeamThread.update({ where: { id: threadId }, data: { staffReadAt: new Date() } });
+  const f = (await getFlags([threadId]).catch(() => ({}) as Record<string, any>))[threadId];
   return ok({
+    ally: f ? { status: f.status, reason: f.reason, urgent: !!f.urgent } : null,
     id: thread.id,
     student: {
       id: thread.user.id,
@@ -414,6 +424,7 @@ export async function adminInboxReplyService(admin: Admin, threadId: string, raw
     include: { sender: { select: { firstname: true, lastname: true } } },
   });
   await db.communityTeamThread.update({ where: { id: threadId }, data: { lastMessageAt: now, staffReadAt: now } });
+  await clearFlag(threadId).catch(() => undefined); // a person answered: no longer waiting for the team
   // Let the student know by email, unless they have the conversation open right now.
   if (thread.studentReadAt < new Date(now.getTime() - 2 * 60 * 1000)) {
     sendTeamReplyEmail(thread.user).catch((e) => console.error('Could not email the team reply:', e));

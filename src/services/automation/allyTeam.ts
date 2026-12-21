@@ -1,0 +1,250 @@
+import { db } from '../../config/db';
+import { sendNotice, siteUrl } from '../rolesMail';
+import { ALLY_ID, ensureAlly } from './ally';
+import { ALLY_RULES, askClaude, AutomationStopped, extractJson } from './claude';
+import { createDraft, ensureAutomationTables, finishRun, getSettings, startRun, updateDraft } from './store';
+
+/*
+  Ally in team messages (21 Dec 2026, approved by Tosin).
+
+  When a student messages the AlignTraits team, Ally replies within a minute, from 7:00 a.m.
+  to 9:00 p.m. Lagos time, labelled as AI, but only about using AlignTraits. It never answers
+  payment problems, refunds, account access, worries or safety, complaints, or anything it is
+  not sure of: those get a short "passed to the team" reply, a "Needs the team" tag in the
+  admin inbox and an email to admins. A message that sounds like a student may be at risk is
+  marked urgent, and Ally adds no advice of its own. The student can always ask for a person.
+  Ally stays quiet while a conversation is with the team, until a team member replies.
+*/
+
+export type TeamFlag = { threadId: string; status: 'ally' | 'team'; reason: string | null; urgent: boolean; updatedAt: Date };
+
+let ready: Promise<void> | null = null;
+const ensureFlags = () => {
+  if (!ready) {
+    ready = (async () => {
+      await ensureAutomationTables();
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "team_thread_flags" (
+        "threadId" TEXT NOT NULL,
+        "status" TEXT NOT NULL,
+        "reason" TEXT,
+        "urgent" BOOLEAN NOT NULL DEFAULT false,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "team_thread_flags_pkey" PRIMARY KEY ("threadId")
+      )`);
+    })().catch((e) => {
+      ready = null;
+      throw e;
+    });
+  }
+  return ready;
+};
+
+export async function getFlags(threadIds: string[]): Promise<Record<string, TeamFlag>> {
+  if (!threadIds.length) return {};
+  await ensureFlags();
+  const rows = (await db.$queryRawUnsafe(`SELECT * FROM "team_thread_flags" WHERE "threadId" = ANY($1::text[])`, threadIds)) as TeamFlag[];
+  return Object.fromEntries(rows.map((r) => [r.threadId, r]));
+}
+async function setFlag(threadId: string, status: 'ally' | 'team', reason: string | null, urgent: boolean) {
+  await ensureFlags();
+  await db.$executeRawUnsafe(
+    `INSERT INTO "team_thread_flags" ("threadId", "status", "reason", "urgent", "updatedAt") VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)
+     ON CONFLICT ("threadId") DO UPDATE SET "status" = EXCLUDED."status", "reason" = EXCLUDED."reason",
+       "urgent" = EXCLUDED."urgent" OR ("team_thread_flags"."urgent" AND EXCLUDED."status" = 'team'), "updatedAt" = CURRENT_TIMESTAMP`,
+    threadId,
+    status,
+    reason,
+    urgent,
+  );
+}
+/** A team member replied: the conversation is no longer waiting for the team. */
+export async function clearFlag(threadId: string) {
+  await ensureFlags();
+  await db.$executeRawUnsafe(`DELETE FROM "team_thread_flags" WHERE "threadId" = $1`, threadId);
+}
+
+/** Public: is Ally answering team messages right now? */
+export async function allyTeamOn() {
+  const s = await getSettings();
+  return s.enabled && s.features.allyTeam.on;
+}
+const lagosHour = (d = new Date()) => (d.getUTCHours() + 1) % 24;
+export const inAllyHours = (d = new Date()) => lagosHour(d) >= 7 && lagosHour(d) < 21;
+
+/* Words that mean a person must answer at once, checked before anything else. */
+const URGENT = /\b(suicid\w*|kill (my ?self|myself)|end (it all|my life)|want to die|don'?t want to (live|be alive)|hurt(ing)? my ?self|self[- ]?harm|cut(ting)? my ?self|abus(e|ed|ing)|rap(e|ed)|beat(s|ing)? me|touch(ed|es|ing) me|threaten\w*|blackmail\w*|kidnap\w*)\b/i;
+
+/* What Ally may say about AlignTraits. Keep this in step with the product. */
+export const ALLY_FACTS = `About AlignTraits (only use these facts):
+- AlignTraits helps students see the courses and universities they can realistically get into, with an estimated chance of admission and year one cost. It never promises admission.
+- Free: the career survey and personality report, Community, Explore courses (search and filters).
+- Paid plans: Quarterly Access Plan, 3 months for ₦3,700; Full Year Access Plan, 12 months for ₦9,900 (about ₦825 a month). Same 4 features in both: your chance of admission at every course, course matches with year one cost, the full Admission report to share with parents, practice exams in all 25 JAMB subjects. One payment, no automatic renewal. Paying again before the plan ends adds time on top.
+- Payment is by card or bank transfer through Paystack. The receipt goes to the email used to pay. A parent can pay from the report the student shares with them (Share with a parent), choosing 3 months or a full year.
+- A school that partners with AlignTraits gives its students a school code, entered when choosing a plan.
+- Practice exams: in Workshop, Practice exams. Pick subjects and a mode, read the rules, then start; starting a paper needs a plan.
+- Results: students add O'level and UTME results in Settings or from the dashboard; matches and chances use them.
+- Parents and guardians: up to 2 can be added in Settings, Profile.
+- Community: channels, events with reminders, news, and private messages with the AlignTraits team. Community rules: be kind, keep personal details private, share official sources, never pay anyone to speed up results or admission.
+- Help by email: support@aligntraits.com.`;
+
+const handoverText = (first: string, reason: string, urgent: boolean) =>
+  urgent
+    ? `Thank you for telling us, ${first}. I have passed this to the AlignTraits team so a person can reply to you as soon as possible.`
+    : reason === 'payment'
+      ? `Thanks for telling us, ${first}. I have passed this to the AlignTraits team, and a person will check your payment and reply here, usually within a day. You don't need to pay again.`
+      : reason === 'person'
+        ? `Of course, ${first}. I have passed this to the AlignTraits team, and a person will reply here, usually within a day.`
+        : `Thanks, ${first}. I have passed this to the AlignTraits team, and a person will reply here, usually within a day.`;
+
+const REASON_LABEL: Record<string, string> = {
+  payment: 'payment',
+  refund: 'refund',
+  account: 'account access',
+  wellbeing: 'wellbeing',
+  safety: 'safety',
+  complaint: 'complaint',
+  unsure: 'Ally was not sure',
+  person: 'asked for a person',
+  other: 'other',
+};
+
+async function postAlly(threadId: string, body: string) {
+  await ensureAlly();
+  const now = new Date();
+  const row = await db.communityTeamMessage.create({ data: { threadId, senderId: ALLY_ID, fromStaff: true, body } });
+  await db.communityTeamThread.update({ where: { id: threadId }, data: { lastMessageAt: now } });
+  return row.id;
+}
+
+async function tellAdmins(thread: { id: string }, student: { firstname: string; lastname: string }, reason: string, urgent: boolean, message: string) {
+  try {
+    const admins = await db.user.findMany({ where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] as any } }, select: { email: true, firstname: true } });
+    const name = `${student.firstname} ${student.lastname ? `${student.lastname[0]}.` : ''}`.trim();
+    await Promise.all(
+      admins.map((a) =>
+        sendNotice({
+          to: a.email,
+          subject: `${urgent ? 'Urgent: ' : ''}${name} needs the AlignTraits team (${REASON_LABEL[reason] || reason})`,
+          name: a.firstname || 'there',
+          label: urgent ? 'Urgent' : 'Team messages',
+          headline: urgent ? `${name} may need help now` : `${name} needs a person from the team`,
+          lines: [`Ally passed this conversation to the team: ${REASON_LABEL[reason] || reason}.`, `Their message: "${message.slice(0, 400)}"`, urgent ? 'Please reply as soon as you can.' : 'Please reply within a day.'],
+          ctaUrl: `${siteUrl()}/admin/community?tab=inbox&thread=${thread.id}`,
+          ctaLabel: 'Open the conversation',
+          footer: 'You get this email because you answer AlignTraits team messages.',
+        }),
+      ),
+    );
+  } catch (e) {
+    console.error('Could not email admins about a handover:', e);
+  }
+}
+
+async function record(threadId: string, messageId: string, action: 'answer' | 'handover', reason: string | null, urgent: boolean, question: string, body: string) {
+  const id = await createDraft({
+    feature: 'allyTeam',
+    title: action === 'answer' ? `Answered: "${question.slice(0, 100)}${question.length > 100 ? '...' : ''}"` : `Handed to the team (${REASON_LABEL[reason || 'other']}): "${question.slice(0, 90)}${question.length > 90 ? '...' : ''}"`,
+    detail: urgent ? 'Urgent' : action === 'answer' ? 'Ally answered' : 'Needs the team',
+    payload: { threadId, messageId, action, reason, urgent, question: question.slice(0, 800), body },
+  });
+  await updateDraft(id, { status: 'auto', applied: { messageId }, decidedByName: 'Ally', decidedAt: new Date() });
+}
+
+/** Called after a student's message is saved. Never throws. */
+export async function allyTeamReply(thread: { id: string }, student: { id: string; firstname: string; lastname: string }, message: string, opts: { delayMs?: number } = {}) {
+  try {
+    const first = (student.firstname || 'there').trim().split(/\s+/)[0];
+    const urgentWords = URGENT.test(message);
+    const flags = await getFlags([thread.id]);
+    const flag = flags[thread.id];
+
+    // Possible danger: always flag for the team, whether Ally is on or not.
+    if (urgentWords) {
+      const wasTeam = flag?.status === 'team';
+      await setFlag(thread.id, 'team', 'wellbeing', true);
+      if (!wasTeam || !flag?.urgent) await tellAdmins(thread, student, 'wellbeing', true, message);
+      if ((await allyTeamOn()) && !wasTeam) {
+        const id = await postAlly(thread.id, handoverText(first, 'wellbeing', true));
+        await record(thread.id, id, 'handover', 'wellbeing', true, message, handoverText(first, 'wellbeing', true));
+      }
+      return;
+    }
+    if (!(await allyTeamOn()) || !inAllyHours()) return;
+    if (flag?.status === 'team') return; // with the team until someone replies
+
+    // A person from the team is in the conversation: Ally stays out.
+    const recentStaff = await db.communityTeamMessage.findFirst({
+      where: { threadId: thread.id, fromStaff: true, senderId: { not: ALLY_ID }, createdAt: { gte: new Date(Date.now() - 2 * 3600000) } },
+    });
+    if (recentStaff) return;
+
+    if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    const history = await db.communityTeamMessage.findMany({ where: { threadId: thread.id }, orderBy: { createdAt: 'desc' }, take: 8 });
+    const convo = history
+      .reverse()
+      .map((m) => `${m.senderId === ALLY_ID ? 'Ally' : m.fromStaff ? 'Team' : 'Student'}: ${m.body.slice(0, 600)}`)
+      .join('\n');
+
+    const run = await startRun('allyTeam', false, 'claude');
+    let parsed: any = null;
+    try {
+      const answer = await askClaude({
+        run,
+        system: `${ALLY_RULES}\nYou are Ally, the AlignTraits AI assistant, replying in a student's private conversation with the AlignTraits team. The student is probably under 18.`,
+        prompt: `${ALLY_FACTS}
+
+Conversation so far (latest last):
+${convo}
+
+Decide what to do with the student's latest message.
+- "answer" only if it is a question about using AlignTraits that the facts above answer. Reply in under 600 characters, warm and plain. Do not invent features, prices, dates or rules. Do not discuss the student's own chance of admission or results.
+- "handover" for: a payment problem, refund, account or sign in problem, worry, stress or anything about the student's wellbeing or safety, a complaint, a question about a specific university's decision, or anything the facts do not cover or you are not sure of.
+Answer with JSON only: {"action":"answer"|"handover","reason":"payment"|"refund"|"account"|"wellbeing"|"safety"|"complaint"|"unsure"|"other","urgent":true|false,"reply":"your reply when answering, else empty"}`,
+        maxTokens: 500,
+      });
+      parsed = extractJson(answer);
+      run.items = 1;
+      await finishRun(run, 'done');
+    } catch (e: any) {
+      await finishRun(run, e instanceof AutomationStopped ? 'stopped' : 'failed', String(e?.message || e));
+      return; // the team will answer as before
+    }
+
+    const reply = typeof parsed?.reply === 'string' ? parsed.reply.trim().slice(0, 900) : '';
+    if (parsed?.action === 'answer' && reply.length >= 10) {
+      const id = await postAlly(thread.id, reply);
+      await setFlag(thread.id, 'ally', null, false);
+      await record(thread.id, id, 'answer', null, false, message, reply);
+      return;
+    }
+    // An answer Ally could not give properly counts as not sure.
+    const reason = parsed?.action === 'handover' && REASON_LABEL[parsed?.reason] ? String(parsed.reason) : 'unsure';
+    const urgent = !!parsed?.urgent || reason === 'wellbeing' || reason === 'safety';
+    const text = handoverText(first, reason, urgent);
+    const id = await postAlly(thread.id, text);
+    await setFlag(thread.id, 'team', reason, urgent);
+    await record(thread.id, id, 'handover', reason, urgent, message, text);
+    await tellAdmins(thread, student, reason, urgent, message);
+  } catch (e) {
+    console.error('Ally team reply failed:', e);
+  }
+}
+
+/** The student tapped "I want a person". */
+export async function askForPerson(thread: { id: string }, student: { id: string; firstname: string; lastname: string }) {
+  const flags = await getFlags([thread.id]);
+  if (flags[thread.id]?.status === 'team') return { already: true };
+  const first = (student.firstname || 'there').trim().split(/\s+/)[0];
+  const text = handoverText(first, 'person', false);
+  const id = await postAlly(thread.id, text);
+  await setFlag(thread.id, 'team', 'person', false);
+  await record(thread.id, id, 'handover', 'person', false, 'Asked for a person', text);
+  const last = await db.communityTeamMessage.findFirst({ where: { threadId: thread.id, fromStaff: false }, orderBy: { createdAt: 'desc' } });
+  await tellAdmins(thread, student, 'person', false, last?.body || 'Asked for a person');
+  return { already: false };
+}
+
+/** Undo for an Ally team reply: removes the message. */
+export async function removeAllyTeamMessage(messageId: string) {
+  await db.communityTeamMessage.deleteMany({ where: { id: messageId, senderId: ALLY_ID } });
+}

@@ -24,6 +24,7 @@ export const FEATURE_KEYS = [
   'allyChannels',
   'parentWeekly',
   'practiceCheck',
+  'allyTeam',
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 

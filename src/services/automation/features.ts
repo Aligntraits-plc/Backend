@@ -2,11 +2,12 @@ import jwt from 'jsonwebtoken';
 import { db } from '../../config/db';
 import { sendNotice, siteUrl } from '../rolesMail';
 import { ALLY_ID, ensureAlly, postAsAlly, removeAllyMessage } from './ally';
+import { removeAllyTeamMessage } from './allyTeam';
 import { ALLY_RULES, askClaude, extractJson } from './claude';
 import { createDraft, DraftRow, FeatureKey, getState, isOptedOut, listDrafts, patchState, Run } from './store';
 
 /*
-  The nine Automate features (21 Dec 2026). Each has:
+  The Automate features (21 Dec 2026; Ally in team messages added the same day). Each has:
   - when it runs (West Africa Time),
   - what it does with Claude,
   - what it does in default mode (Automate off or out of credit), which for most features
@@ -37,6 +38,8 @@ export type FeatureDef = {
   undo?: (d: DraftRow) => Promise<void>;
   /** Fields an admin may change before approving. */
   editable?: string[];
+  /** Runs when something happens (a message), not on a schedule. */
+  event?: boolean;
 };
 
 /* ----------------------------- helpers ----------------------------- */
@@ -798,6 +801,26 @@ Write a clearer explanation (under 90 words): why the marked answer is right and
   },
 };
 
-export const FEATURES: FeatureDef[] = [dataCheck, keyDates, news, digest, unanswered, scholarships, allyChannels, parentWeekly, practiceCheck];
+/* ----------------------------- 10. Ally in team messages (see allyTeam.ts) ----------------------------- */
+
+const allyTeam: FeatureDef = {
+  key: 'allyTeam',
+  label: 'Ally in team messages',
+  cron: '',
+  event: true,
+  when: 'Within a minute, 7:00 a.m. to 9:00 p.m.',
+  what: 'Replies to questions about using AlignTraits, from approved facts only. Hands payments, account problems, worries, complaints and anything it is not sure of to the team.',
+  whenOff: 'The team answers every message, as today',
+  drafts: false,
+  hasDefault: false,
+  async run() {
+    /* Runs when a student sends a message, not on a schedule. */
+  },
+  async undo(d) {
+    if (d.applied?.messageId) await removeAllyTeamMessage(String(d.applied.messageId));
+  },
+};
+
+export const FEATURES: FeatureDef[] = [dataCheck, keyDates, news, digest, unanswered, scholarships, allyChannels, parentWeekly, practiceCheck, allyTeam];
 export const featureOf = (k: string) => FEATURES.find((f) => f.key === k);
 
