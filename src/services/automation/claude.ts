@@ -131,7 +131,8 @@ export async function askClaude(a: Ask): Promise<string> {
           name: 'web_search',
           max_uses: a.webSearch.maxUses ?? 3,
           ...(a.webSearch.allowedDomains?.length ? { allowed_domains: a.webSearch.allowedDomains } : {}),
-          user_location: { type: 'approximate', city: 'Lagos', region: 'Lagos', country: 'NG', timezone: 'Africa/Lagos' },
+          // No user_location: Claude's web search refuses country code NG (21 Dec 2026).
+          // Every search prompt already asks for Nigerian sources, and some are limited to official sites.
         },
       ]
     : undefined;
