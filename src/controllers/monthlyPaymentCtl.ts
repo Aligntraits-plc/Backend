@@ -80,7 +80,7 @@ export const initMonthlySubscription = async (
       });
     }
 
-    // From 20 Dec 2026: 3 months or a full year, paid once by card, bank transfer or USSD.
+    // From 20 Dec 2026: 3 months or a full year, paid once by card or bank transfer.
     if (isAccessPlan(paymentPlan)) {
       const user = await findAccountByEmail(email);
       if (!user) return res.status(404).json({ ok: false, message: 'Sign in again, then choose your plan.' });

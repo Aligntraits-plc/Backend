@@ -31,14 +31,15 @@ const PRICES: Record<PaymentPlan, number> = {
 
 /*
   The plans sold from 20 Dec 2026: one payment for a fixed time, no automatic renewal,
-  so families can pay by card, bank transfer, USSD or their bank app (Paystack only
+  so families can pay by card or bank transfer (Paystack only
   renews cards and Direct Debit automatically). Paying again before the end adds the
   time on.
 */
 export const ACCESS_PLANS = { QUARTERLY: 3, YEARLY: 12 } as const; // months
 export type AccessPlan = keyof typeof ACCESS_PLANS;
 export const isAccessPlan = (p: unknown): p is AccessPlan => p === 'QUARTERLY' || p === 'YEARLY';
-const ACCESS_CHANNELS = ['card', 'bank_transfer', 'ussd', 'bank'];
+// Card and bank transfer only (21 Dec 2026): no USSD, no Zap or other bank app options.
+const ACCESS_CHANNELS = ['card', 'bank_transfer'];
 
 /* Adds the two new plan names to the database's PaymentPlan list if they are missing,
    so no migration is needed. ADD VALUE cannot run inside a transaction, so it runs alone. */
@@ -1175,7 +1176,7 @@ export const initializeParentUnlock = async (studentId: string, parentEmail: str
   try {
     const student = await db.user.findUnique({ where: { id: studentId }, select: { id: true, firstname: true, lastname: true } });
     if (!student) return { ok: false, status: 404, message: 'This report is no longer available.' };
-    // From 20 Dec 2026 a parent pays 3 months or a full year once, by card, bank transfer or USSD.
+    // From 20 Dec 2026 a parent pays 3 months or a full year once, by card or bank transfer.
     return initializeAccessPlan({ userId: student.id, plan, payerEmail: parentEmail, callbackUrl: returnUrl, metadata: { paidBy: 'parent', parentEmail } });
   } catch (error: any) {
     console.error('Error starting a parent unlock:', error);
