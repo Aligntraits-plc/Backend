@@ -3,8 +3,8 @@ import { db } from '../../config/db';
 import { sendNotice, siteUrl } from '../rolesMail';
 import { ALLY_ID, ensureAlly, postAsAlly, removeAllyMessage } from './ally';
 import { removeAllyTeamMessage } from './allyTeam';
-import { ALLY_RULES, askClaude, extractJson } from './claude';
-import { createDraft, DraftRow, FeatureKey, getState, isOptedOut, listDrafts, patchState, Run } from './store';
+import { ALLY_RULES, askClaude, askJson } from './claude';
+import { createDraft, DraftRow, FeatureKey, getSettings, getState, isOptedOut, listDrafts, noteRun, patchState, Run, skip } from './store';
 
 /*
   The Automate features (21 Dec 2026; Ally in team messages added the same day). Each has:
@@ -106,6 +106,8 @@ const dataCheck: FeatureDef = {
       .sort((a, b) => (checked[a.id] || '').localeCompare(checked[b.id] || ''))
       .slice(0, SCHOOLS_PER_RUN);
     const waiting = await pendingTitles('dataCheck');
+    ctx.run.found = 0;
+    if (!due.length) noteRun(ctx.run, 'No school has both a website and courses');
     for (const school of due) {
       const domain = hostOf(school.websiteUrl) as string;
       const list = school.courses.map((c) => ({
@@ -115,33 +117,32 @@ const dataCheck: FeatureDef = {
         acceptanceFee: c.currency === 'NGN' ? c.acceptanceFee : null,
         cutOffMark: c.jambCutOffMark || null,
       }));
-      const answer = await askClaude({
+      const parsed = await askJson<{ changes?: any[] }>({
         run: ctx.run,
         system: 'You check Nigerian university admission data against the university\'s own website. You only report what the official site states, word for word.',
         prompt: `University: ${school.name} (official site: ${domain}).
 Our current figures for its courses (naira, for the 100 level year):
 ${JSON.stringify(list)}
 
-Search ${domain} for its current (2026/2027) school fees and departmental cut off marks. Report only figures that the official site states clearly and that differ from ours. Ignore anything you are not sure of.
-Answer with JSON only: {"changes":[{"courseId":"...","field":"price"|"acceptanceFee"|"jambCutOffMark","newValue":number,"sourceUrl":"https://...","quote":"exact words from the page"}]}. Use {"changes":[]} when nothing differs.`,
+Search ${domain} for its current (2026/2027) school fees and departmental cut off marks. Report only figures that the official site states clearly and that differ from ours. Ignore anything you are not sure of. Use {"changes":[]} when nothing differs.`,
         maxTokens: 1500,
         webSearch: { allowedDomains: [domain], maxUses: 3 },
-      });
+      }, '{"changes":[{"courseId":"...","field":"price"|"acceptanceFee"|"jambCutOffMark","newValue":number,"sourceUrl":"https://...","quote":"exact words from the page"}]}');
       checked[school.id] = new Date().toISOString();
-      const parsed = extractJson<{ changes?: any[] }>(answer);
+      ctx.run.found! += parsed?.changes?.length || 0;
       for (const ch of parsed?.changes || []) {
         const course = school.courses.find((c) => c.id === ch?.courseId);
         const field = String(ch?.field || '');
         const value = Number(ch?.newValue);
-        if (!course || !FIELD_LABEL[field] || !Number.isFinite(value)) continue;
-        if (field !== 'jambCutOffMark' && course.currency !== 'NGN') continue;
-        if (field === 'jambCutOffMark' ? value < 100 || value > 400 : value < 1000 || value > 50_000_000) continue;
+        if (!course || !FIELD_LABEL[field] || !Number.isFinite(value)) { skip(ctx.run, 'not matched to one of our courses'); continue; }
+        if (field !== 'jambCutOffMark' && course.currency !== 'NGN') { skip(ctx.run, 'not in naira'); continue; }
+        if (field === 'jambCutOffMark' ? value < 100 || value > 400 : value < 1000 || value > 50_000_000) { skip(ctx.run, 'number out of range'); continue; }
         const old = Number((course as any)[field] || 0);
-        if (old === value) continue;
-        if (!onDomains(ch?.sourceUrl, [domain, 'jamb.gov.ng'])) continue;
+        if (old === value) { skip(ctx.run, 'same as ours'); continue; }
+        if (!onDomains(ch?.sourceUrl, [domain, 'jamb.gov.ng'])) { skip(ctx.run, "not on the university's own site"); continue; }
         const quote = str(ch?.quote, 600);
-        if (!quote) continue;
-        if (waiting.some((w) => w.payload?.courseId === course.id && w.payload?.field === field)) continue;
+        if (!quote) { skip(ctx.run, 'no quote from the page'); continue; }
+        if (waiting.some((w) => w.payload?.courseId === course.id && w.payload?.field === field)) { skip(ctx.run, 'already waiting for review'); continue; }
         const savers = await db.shortlistItem.count({ where: { courseId: course.id } }).catch(() => 0);
         const fmt = (n: number) => (field === 'jambCutOffMark' ? String(n) : `₦${n.toLocaleString('en-NG')}`);
         await ctx.addDraft({
@@ -192,32 +193,33 @@ const keyDates: FeatureDef = {
     const now = new Date();
     const upcoming = await db.communityEvent.findMany({ where: { startsAt: { gte: now }, status: { not: 'CANCELLED' as any } }, select: { title: true, startsAt: true }, take: 60 });
     const waiting = await pendingTitles('keyDates');
-    const answer = await askClaude({
+    const parsed = await askJson<{ events?: any[] }>({
       run: ctx.run,
       system: 'You find official Nigerian exam and admission dates. You only use the official sites given, and never guess a date.',
       prompt: `Today is ${lagosDateLong(now)}. Events we already list:
 ${upcoming.map((e) => `- ${e.title} (${e.startsAt.toISOString().slice(0, 10)})`).join('\n') || '- none'}
 
-Search these official sites only: ${OFFICIAL_DATE_SITES.join(', ')}. Find confirmed dates students need in the next 12 months that are not in our list: UTME, Direct Entry and WASSCE or NECO registration openings and closings, exam windows, CAPS and admission deadlines.
-Answer with JSON only: {"events":[{"title":"short title","kind":"DEADLINE"|"EXAM","date":"YYYY-MM-DD","endDate":"YYYY-MM-DD or null","summary":"1 or 2 plain sentences","linkUrl":"https://official page","quote":"exact words from the page"}]}. Use {"events":[]} when there is nothing new and confirmed.`,
+Search these official sites only: ${OFFICIAL_DATE_SITES.join(', ')}. Find confirmed dates students need in the next 12 months that are not in our list: UTME, Direct Entry and WASSCE or NECO registration openings and closings, exam windows, CAPS and admission deadlines. Use {"events":[]} when there is nothing new and confirmed.`,
       maxTokens: 1500,
       webSearch: { allowedDomains: OFFICIAL_DATE_SITES, maxUses: 5 },
-    });
-    const parsed = extractJson<{ events?: any[] }>(answer);
+    }, '{"events":[{"title":"short title","kind":"DEADLINE"|"EXAM","date":"YYYY-MM-DD","endDate":"YYYY-MM-DD or null","summary":"1 or 2 plain sentences","linkUrl":"https://official page","quote":"exact words from the page"}]}');
+    ctx.run.found = parsed?.events?.length || 0;
     const limit = new Date(now.getTime() + 548 * 86400000);
     for (const e of parsed?.events || []) {
       const title = str(e?.title, 140);
       const start = dayAt9(e?.date);
       const end = e?.endDate ? dayAt9(e.endDate) : null;
       const kind = e?.kind === 'EXAM' ? 'EXAM' : 'DEADLINE';
-      if (title.length < 3 || !start || start < now || start > limit) continue;
-      if (end && end <= start) continue;
-      if (!onDomains(e?.linkUrl, OFFICIAL_DATE_SITES)) continue;
+      if (title.length < 3 || !start) { skip(ctx.run, 'no title or date'); continue; }
+      if (start < now) { skip(ctx.run, 'date already passed'); continue; }
+      if (start > limit) { skip(ctx.run, 'more than 18 months away'); continue; }
+      if (end && end <= start) { skip(ctx.run, 'end before start'); continue; }
+      if (!onDomains(e?.linkUrl, OFFICIAL_DATE_SITES)) { skip(ctx.run, 'link not on an official exam site'); continue; }
       const quote = str(e?.quote, 600);
-      if (!quote) continue;
+      if (!quote) { skip(ctx.run, 'no quote from the page'); continue; }
       const same = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (upcoming.some((u) => same(u.title) === same(title) || (Math.abs(u.startsAt.getTime() - start.getTime()) < 86400000 && same(u.title).slice(0, 8) === same(title).slice(0, 8)))) continue;
-      if (waiting.some((w) => same(w.payload?.title || '') === same(title))) continue;
+      if (upcoming.some((u) => same(u.title) === same(title) || (Math.abs(u.startsAt.getTime() - start.getTime()) < 86400000 && same(u.title).slice(0, 8) === same(title).slice(0, 8)))) { skip(ctx.run, 'already in Community events'); continue; }
+      if (waiting.some((w) => same(w.payload?.title || '') === same(title))) { skip(ctx.run, 'already waiting for review'); continue; }
       await ctx.addDraft({
         feature: 'keyDates',
         title: `${title}, ${lagosDateLong(start)}`,
@@ -297,19 +299,21 @@ const news: FeatureDef = {
     const drafted = new Set(waiting.map((w) => w.payload?.newsItemId));
 
     // a) Up to 3 stories found on the web, beyond our feeds.
-    const found = await askClaude({
+    const found = await askJson<{ stories?: any[] }>({
       run: ctx.run,
       system: ALLY_RULES,
       prompt: `Find 3 news stories from the last 7 days that matter to Nigerian secondary school students, school leavers and their parents. Mix the topics: education and admissions, careers, student life (study, wellbeing, money, campus life) and technology. Use reputable news outlets or official sites only. Skip any story we already have: ${[...known].slice(0, 40).join(', ') || 'none'}.
-For each: ${NEWS_RULES}
-Answer with JSON only: {"stories":[{"title":"...","url":"https://...","sourceName":"outlet name","topic":"education"|"careers"|"tech","summary":"paragraph 1\\n\\nparagraph 2","action":"one optional line on what to do, or empty"}]}`,
+For each: ${NEWS_RULES}`,
       maxTokens: 2500,
       webSearch: { maxUses: 4 },
-    });
-    for (const s of extractJson<{ stories?: any[] }>(found)?.stories || []) {
+    }, '{"stories":[{"title":"...","url":"https://...","sourceName":"outlet name","topic":"education"|"careers"|"tech","summary":"paragraph 1\\n\\nparagraph 2","action":"one optional line on what to do, or empty"}]}');
+    ctx.run.found = found?.stories?.length || 0;
+    for (const s of found?.stories || []) {
       const url = String(s?.url || '');
       const summary = str(s?.summary, 2000);
-      if (!hostOf(url) || known.has(url) || words(summary) < 40 || words(summary) > 200) continue;
+      if (!hostOf(url)) { skip(ctx.run, 'no link to the story'); continue; }
+      if (known.has(url)) { skip(ctx.run, 'already in News'); continue; }
+      if (words(summary) < 40 || words(summary) > 200) { skip(ctx.run, 'summary not 40 to 200 words'); continue; }
       const item = await db.newsItem.create({
         data: { sourceName: str(s?.sourceName, 80) || (hostOf(url) as string), url, title: str(s?.title, 300) || 'News', topic: ['education', 'careers', 'tech'].includes(s?.topic) ? s.topic : 'education', status: 'pending' },
       });
@@ -329,7 +333,7 @@ Answer with JSON only: {"stories":[{"title":"...","url":"https://...","sourceNam
       if (drafted.has(n.id)) continue;
       const body = (await pageText(n.url)) || n.excerpt;
       if (!body) continue;
-      const answer = await askClaude({
+      const p = await askJson<any>({
         run: ctx.run,
         system: ALLY_RULES,
         prompt: `Story title: ${n.title}
@@ -337,13 +341,13 @@ Source: ${n.sourceName}
 Story text (may be cut short):
 ${body}
 
-First decide if this story is useful to Nigerian secondary school students, school leavers or their parents. If it is, ${NEWS_RULES}
-Answer with JSON only: {"useful":true|false,"summary":"paragraph 1\\n\\nparagraph 2","action":"one optional line on what to do, or empty","topic":"education"|"careers"|"tech"}`,
+First decide if this story is useful to Nigerian secondary school students, school leavers or their parents. If it is, ${NEWS_RULES}`,
         maxTokens: 900,
-      });
-      const p = extractJson<any>(answer);
+      }, '{"useful":true|false,"summary":"paragraph 1\\n\\nparagraph 2","action":"one optional line on what to do, or empty","topic":"education"|"careers"|"tech"}');
+      ctx.run.found = (ctx.run.found || 0) + 1;
       const summary = str(p?.summary, 2000);
-      if (!p?.useful || words(summary) < 40 || words(summary) > 200) continue;
+      if (!p?.useful) { skip(ctx.run, 'feed story not useful to students'); continue; }
+      if (words(summary) < 40 || words(summary) > 200) { skip(ctx.run, 'summary not 40 to 200 words'); continue; }
       await ctx.addDraft({
         feature: 'news',
         title: n.title,
@@ -415,7 +419,10 @@ const digest: FeatureDef = {
   hasDefault: true,
   async run(ctx) {
     const items = await digestItems();
-    if (!items.events.length && !items.newsItems.length && !items.scholarships.length) return;
+    if (!items.events.length && !items.newsItems.length && !items.scholarships.length) {
+      noteRun(ctx.run, 'Nothing to post: no events in the next 2 weeks, no news approved this week and no scholarship closing within 30 days');
+      return;
+    }
     const week = Math.floor(Date.now() / (7 * 86400000));
     for (const ch of await publicChannels()) {
       const question = DIGEST_QUESTIONS[(week + ch.position) % DIGEST_QUESTIONS.length];
@@ -460,6 +467,7 @@ const unanswered: FeatureDef = {
     const done = new Set(waiting.map((w) => w.payload?.replyToId));
     const upcoming = await db.communityEvent.findMany({ where: { status: 'SCHEDULED' as any, startsAt: { gte: new Date() } }, orderBy: { startsAt: 'asc' }, take: 8 });
     let made = 0;
+    let asked = 0;
     for (const ch of await publicChannels()) {
       const msgs = await db.communityMessage.findMany({
         where: { channelId: ch.id, deletedAt: null, hidden: false, createdAt: { gte: new Date(now - 7 * 86400000) } },
@@ -473,18 +481,18 @@ const unanswered: FeatureDef = {
         const answered = msgs.slice(i + 1).some((x) => x.userId !== m.userId && x.createdAt.getTime() - m.createdAt.getTime() < 48 * 3600000);
         if (answered) continue;
         const first = (m.user?.firstname || 'there').trim().split(/\s+/)[0];
-        const answer = await askClaude({
+        asked++;
+        const p = await askJson<any>({
           run: ctx.run,
           system: ALLY_RULES,
           prompt: `A student asked this in the #${ch.name} channel and nobody answered:
 "${m.body.slice(0, 800)}"
 Facts you may use: upcoming dates ${JSON.stringify(upcoming.map((e) => ({ title: e.title, date: lagosDate(e.startsAt) })))}. AlignTraits shows each student the courses they can realistically get into, with chances and year one cost, in their dashboard. Students can message the AlignTraits team privately from Community.
-Write a short, kind reply (under 500 characters). If you are not sure of the answer, say so and suggest checking the official site or messaging the AlignTraits team. Answer with JSON only: {"reply":"...","sure":true|false}`,
+Write a short, kind reply (under 500 characters). If you are not sure of the answer, say so and suggest checking the official site or messaging the AlignTraits team.`,
           maxTokens: 400,
-        });
-        const p = extractJson<any>(answer);
+        }, '{"reply":"...","sure":true|false}');
         const reply = str(p?.reply, 900);
-        if (reply.length < 10) continue;
+        if (reply.length < 10) { skip(ctx.run, 'reply too short'); continue; }
         await ctx.addDraft({
           feature: 'unanswered',
           title: `Reply to ${first} in #${ch.name}: "${m.body.slice(0, 90)}${m.body.length > 90 ? '...' : ''}"`,
@@ -494,6 +502,8 @@ Write a short, kind reply (under 500 characters). If you are not sure of the ans
         made++;
       }
     }
+    ctx.run.found = asked;
+    if (!asked) noteRun(ctx.run, 'No question in the public channels has gone 2 days without an answer this week');
   },
   async apply(d) {
     return { messageId: await postAsAlly(d.payload.channelId, String(d.payload.body)) };
@@ -520,25 +530,26 @@ const scholarships: FeatureDef = {
   async run(ctx) {
     const existing = await db.scholarship.findMany({ select: { name: true, link: true } });
     const waiting = await pendingTitles('scholarships');
-    const answer = await askClaude({
+    const parsed = await askJson<{ scholarships?: any[] }>({
       run: ctx.run,
       system: 'You find real, open scholarships for Nigerian students entering or in university. You only report scholarships with an official page.',
       prompt: `Today is ${lagosDateLong(new Date())}. We already list: ${existing.map((s) => s.name).join('; ') || 'none'}.
-Find up to 4 scholarships we do not list that are open now or opening in the next 3 months, for Nigerian students entering 100 level or already in university. Prefer the funder's own page.
-Answer with JSON only: {"scholarships":[{"name":"...","funder":"...","amountText":"for example ₦250,000 a year, or Amount not published","windowText":"when applications open and close, in words","closesAt":"YYYY-MM-DD or null","link":"https://official page","forText":"who it is for, in a few words","level":"ANY"|"ENTRY"|"FROM_200","quote":"exact words from the page"}]}`,
+Find up to 4 scholarships we do not list that are open now or opening in the next 3 months, for Nigerian students entering 100 level or already in university. Prefer the funder's own page.`,
       maxTokens: 1800,
       webSearch: { maxUses: 5 },
-    });
+    }, '{"scholarships":[{"name":"...","funder":"...","amountText":"for example ₦250,000 a year, or Amount not published","windowText":"when applications open and close, in words","closesAt":"YYYY-MM-DD or null","link":"https://official page","forText":"who it is for, in a few words","level":"ANY"|"ENTRY"|"FROM_200","quote":"exact words from the page"}]}');
     const now = new Date();
     const known = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, '');
-    for (const s of extractJson<{ scholarships?: any[] }>(answer)?.scholarships || []) {
+    ctx.run.found = parsed?.scholarships?.length || 0;
+    for (const s of parsed?.scholarships || []) {
       const name = str(s?.name, 140);
       const link = String(s?.link || '');
-      if (name.length < 4 || !hostOf(link) || !link.startsWith('https://')) continue;
-      if (existing.some((e) => known(e.name) === known(name) || (e.link && e.link === link))) continue;
-      if (waiting.some((w) => known(w.payload?.name || '') === known(name))) continue;
+      if (name.length < 4) { skip(ctx.run, 'no name'); continue; }
+      if (!hostOf(link) || !link.startsWith('https://')) { skip(ctx.run, 'no secure official link'); continue; }
+      if (existing.some((e) => known(e.name) === known(name) || (e.link && e.link === link))) { skip(ctx.run, 'already listed'); continue; }
+      if (waiting.some((w) => known(w.payload?.name || '') === known(name))) { skip(ctx.run, 'already waiting for review'); continue; }
       const closes = s?.closesAt ? dayAt9(s.closesAt) : null;
-      if (closes && closes < now) continue;
+      if (closes && closes < now) { skip(ctx.run, 'already closed'); continue; }
       await ctx.addDraft({
         feature: 'scholarships',
         title: `${name}${closes ? `, closes ${lagosDateLong(closes)}` : ''}`,
@@ -598,13 +609,22 @@ const allyChannels: FeatureDef = {
   editable: ['body'],
   async run(ctx) {
     const hour = lagosHour();
-    if (!ctx.manual && (hour < 7 || hour >= 21)) return;
+    if (!ctx.manual && (hour < 7 || hour >= 21)) {
+      noteRun(ctx.run, 'Quiet hours (9:00 p.m. to 7:00 a.m.)');
+      return;
+    }
     await ensureAlly();
     const since = new Date(Date.now() - 20 * 3600000);
     const waiting = await pendingTitles('allyChannels');
-    for (const ch of await publicChannels()) {
-      const recentAlly = await db.communityMessage.count({ where: { channelId: ch.id, userId: ALLY_ID, createdAt: { gte: since }, deletedAt: null } });
-      if (recentAlly || waiting.some((w) => w.payload?.channelId === ch.id)) continue;
+    const channels = await publicChannels();
+    const autoOn = !!(await getSettings()).features.allyChannels?.auto;
+    if (!channels.length) noteRun(ctx.run, 'No public channels');
+    for (const ch of channels) {
+      // At most one Ally post a day per channel. Run now still drafts when Auto approve is off,
+      // because nothing posts until someone approves it.
+      const recentAlly = ctx.manual && !autoOn ? 0 : await db.communityMessage.count({ where: { channelId: ch.id, userId: ALLY_ID, createdAt: { gte: since }, deletedAt: null } });
+      if (recentAlly) { skip(ctx.run, 'Ally already posted there in the last 20 hours'); continue; }
+      if (waiting.some((w) => w.payload?.channelId === ch.id)) { skip(ctx.run, 'a post is already waiting for review'); continue; }
       const recent = await db.communityMessage.findMany({
         where: { channelId: ch.id, deletedAt: null, hidden: false },
         orderBy: { createdAt: 'desc' },
@@ -615,18 +635,17 @@ const allyChannels: FeatureDef = {
         .reverse()
         .map((m) => `${m.userId === ALLY_ID ? 'Ally' : (m.user?.firstname || 'Student').split(/\s+/)[0]}: ${m.body.slice(0, 240)}`)
         .join('\n');
-      const answer = await askClaude({
+      const p = await askJson<any>({
         run: ctx.run,
         system: ALLY_RULES,
         prompt: `You are Ally, the AlignTraits assistant, in the #${ch.name} channel (${ch.description}). Recent messages, oldest first:
 ${chat || '(the channel has been quiet)'}
 
-Write one short post (under 280 characters) to make the channel feel friendly and alive: an ice breaker question, a light, kind joke about studying or exams, or a word of encouragement. If it fits naturally, build on what people were just talking about; you may use one person's first name only when replying to something they said. Never tease anyone. Answer with JSON only: {"kind":"ice breaker"|"joke"|"kind word","body":"..."}`,
+Write one short post (under 280 characters) to make the channel feel friendly and alive: an ice breaker question, a light, kind joke about studying or exams, or a word of encouragement. If it fits naturally, build on what people were just talking about; you may use one person's first name only when replying to something they said. Never tease anyone.`,
         maxTokens: 300,
-      });
-      const p = extractJson<any>(answer);
+      }, '{"kind":"ice breaker"|"joke"|"kind word","body":"..."}');
       const body = str(p?.body, 400);
-      if (body.length < 10) continue;
+      if (body.length < 10) { skip(ctx.run, 'post too short'); continue; }
       await ctx.addDraft({
         feature: 'allyChannels',
         title: `${p?.kind === 'joke' ? 'Light joke' : p?.kind === 'kind word' ? 'Kind word' : 'Ice breaker'} for #${ch.name}: "${body.slice(0, 100)}${body.length > 100 ? '...' : ''}"`,
@@ -675,7 +694,10 @@ const parentWeekly: FeatureDef = {
   async run(ctx) {
     const week = new Date().toISOString().slice(0, 10);
     const state = await getState();
-    if (!ctx.manual && state.parentWeeklyLast && Date.now() - new Date(state.parentWeeklyLast).getTime() < 5 * 86400000) return;
+    if (!ctx.manual && state.parentWeeklyLast && Date.now() - new Date(state.parentWeeklyLast).getTime() < 5 * 86400000) {
+      noteRun(ctx.run, 'Already sent in the last 5 days');
+      return;
+    }
     const now = new Date();
     const events = await db.communityEvent.findMany({
       where: { status: 'SCHEDULED' as any, kind: { in: ['DEADLINE', 'EXAM'] as any }, startsAt: { gte: now, lte: new Date(now.getTime() + 21 * 86400000) } },
@@ -742,6 +764,8 @@ const parentWeekly: FeatureDef = {
         await sleep(600);
       }
     }
+    if (!events.length) noteRun(ctx.run, 'No deadline or exam in the next 3 weeks, so only parents whose child follows a closing scholarship get an email');
+    if (!settings.length) noteRun(ctx.run, 'No student has added a parent or guardian email');
     await patchState({ parentWeeklyLast: new Date().toISOString(), parentWeeklyWeek: week });
   },
 };
@@ -766,8 +790,10 @@ const practiceCheck: FeatureDef = {
       .filter((q) => q.timesCorrect / q.timesAnswered < 0.35 && !seen.has(q.id))
       .sort((a, b) => a.timesCorrect / a.timesAnswered - b.timesCorrect / b.timesAnswered)
       .slice(0, 8);
+    ctx.run.found = hard.length;
+    if (!hard.length) noteRun(ctx.run, 'No question answered 30 or more times has under 35% right');
     for (const q of hard) {
-      const answer = await askClaude({
+      const p = await askJson<any>({
         run: ctx.run,
         system: 'You are a careful Nigerian secondary school teacher writing explanations for UTME practice questions.',
         prompt: `${q.subject}, ${q.topic}. Only ${Math.round((q.timesCorrect / q.timesAnswered) * 100)}% of students get this right.
@@ -775,12 +801,11 @@ Question: ${q.passage ? `${q.passage}\n` : ''}${q.stem}
 Options: ${q.options.map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`).join(' | ')}
 Marked answer: ${String.fromCharCode(65 + q.answer)}
 Current explanation: ${q.explanation || '(none)'}
-Write a clearer explanation (under 90 words): why the marked answer is right and the trap most students fall into. If you think the marked answer is wrong, say so. Answer with JSON only: {"explanation":"...","answerLooksWrong":true|false}`,
+Write a clearer explanation (under 90 words): why the marked answer is right and the trap most students fall into. If you think the marked answer is wrong, say so.`,
         maxTokens: 400,
-      });
-      const p = extractJson<any>(answer);
+      }, '{"explanation":"...","answerLooksWrong":true|false}');
       const explanation = str(p?.explanation, 900);
-      if (explanation.length < 20) continue;
+      if (explanation.length < 20) { skip(ctx.run, 'explanation too short'); continue; }
       await ctx.addDraft({
         feature: 'practiceCheck',
         title: `${q.subject}: ${q.stem.slice(0, 110)}${q.stem.length > 110 ? '...' : ''}`,

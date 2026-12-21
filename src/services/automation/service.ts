@@ -19,6 +19,7 @@ import {
   nextMonthStart,
   optOut,
   saveSettings,
+  runNote,
   spendSince,
   startRun,
   updateDraft,
@@ -62,6 +63,10 @@ export async function runFeature(key: FeatureKey, manual = false): Promise<{ ran
       },
     });
     await finishRun(run, 'done');
+    // One line in the server log (Railway, Deploy logs) for every run, and the start of
+    // Claude's answer when a run that asked Claude made nothing, so it can be checked.
+    console.log(`[automate] ${key} done: ${run.items} kept, $${run.costUsd.toFixed(4)}. ${runNote(run) || ''}`);
+    if (!run.items && run.sample && run.found === 0) console.log(`[automate] ${key} answer started: ${run.sample.slice(0, 600).replace(/\s+/g, ' ')}`);
   } catch (e: any) {
     if (e instanceof AutomationStopped) await finishRun(run, 'stopped', e.message);
     else {
@@ -196,8 +201,8 @@ export async function adminAutomationService() {
     from,
   )) as { feature: string; runs: number; cost: number; items: number; last: Date }[];
   const lastRuns = (await db.$queryRawUnsafe(
-    `SELECT DISTINCT ON ("feature") "feature", "status", "error", "startedAt", "mode" FROM "automation_runs" ORDER BY "feature", "startedAt" DESC`,
-  )) as { feature: string; status: string; error: string | null; startedAt: Date; mode: string }[];
+    `SELECT DISTINCT ON ("feature") "feature", "status", "error", "startedAt", "mode", "items", "note" FROM "automation_runs" ORDER BY "feature", "startedAt" DESC`,
+  )) as { feature: string; status: string; error: string | null; startedAt: Date; mode: string; items: number; note: string | null }[];
   const monthDrafts = await listDrafts({ since: from }, 500);
   const pending = await listDrafts({ status: ['pending'] }, 500);
   const approved = monthDrafts.filter((d) => d.status === 'approved' || d.status === 'auto').length;
@@ -258,7 +263,7 @@ export async function adminAutomationService() {
               }
             : {}),
         },
-        lastRun: last ? { at: last.startedAt, status: last.status, error: last.error, mode: last.mode } : null,
+        lastRun: last ? { at: last.startedAt, status: last.status, error: last.error, mode: last.mode, items: last.items, note: last.note ?? null } : null,
         waiting: pending.filter((d) => d.feature === f.key).length,
       };
     }),

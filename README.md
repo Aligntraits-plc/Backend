@@ -1,14 +1,25 @@
-# AlignTraits backend fix (21 Dec 2026, night): web search error "Country code NG is not supported"
+# AlignTraits backend fix (21 Dec 2026, late): Automate runs that made no drafts
 
-One file: src/services/automation/claude.ts. Copy it over the same file in the backend repo and redeploy on Railway. It works on top of every earlier zip from today.
+Four files in src/services/automation: claude.ts, features.ts, service.ts, store.ts. Copy them over the same files and redeploy on Railway. This includes last night's search fix (the "Country code NG" error), so you can skip that zip. Deploy after every other zip of 20 and 21 Dec. The table change (two new columns on automation_runs) happens by itself on first use.
 
 ## What was wrong
-Every Automate feature that searches the web (course data check, key dates, news summaries, scholarships) told Claude's web search that the user is in Lagos, Nigeria. Claude's web search does not accept Nigeria as a location yet, so it refused the whole request with "Claude API 400: tools.0.web_search_20250305: Country code NG is not supported."
+- After a web search, Claude often writes what it found as sentences, or says what it will look for before searching. The code only read JSON, so those answers were thrown away without a trace. That is the most likely reason the course data check, key dates, news and scholarships made no drafts.
+- Search requests had too little room to answer (1,500 tokens), so a long answer could be cut off halfway.
+- Ally in the channels skipped every channel on Run now, because the weekly digest had just posted there as Ally (one Ally post a day per channel).
+- Nothing recorded why a run made no drafts.
 
 ## The fix
-The location is no longer sent. Results stay Nigerian because every search prompt already asks for Nigerian students and sources, and the data check and key dates only search the official university and exam body sites.
+1. Only Claude's text after the last search result is read as the answer.
+2. Search requests get room for 4,000 tokens.
+3. When an answer has no readable JSON, one extra request without search turns it into the shape. It may only use facts, links and quotes from the answer. That costs a fraction of a cent.
+4. Every run now records what Claude returned, how many were kept and why the rest were left out. For example: "Claude returned 3 items, 1 kept. Left out: date already passed (1), link not on an official exam site (1)". Other examples are "Quiet hours", "No question in the public channels has gone 2 days without an answer" and "Claude ran out of room to answer".
+5. Each run writes one line to the server log, starting with [automate]. When a run asked Claude and got nothing usable, the start of Claude's answer is logged too. On Railway: your backend service, Deployments, View logs, then search "[automate]".
+6. Ally in the channels: Run now drafts for every channel while Auto approve is off, because nothing posts until you approve it. With Auto approve on, it still keeps to one Ally post a day per channel.
 
-The failed run was not charged (Claude does not bill failed requests) and Automate stayed on. After you deploy, press Run now on the feature again.
+The admin API now sends this note with each feature's last run. Showing it on the Automate page is a small design change, waiting for approval.
+
+## Prompts
+automate-prompts-2026-12-21.md in this zip lists every prompt and the checks each draft must pass. It is for reading only, not for the repo.
 
 ## Checks
-Typecheck: no new errors. Automate tests 59 of 59, including a new check that no location is sent.
+Typecheck: no new errors. Automate tests 65 of 65, including a real-shaped web search answer written in sentences. Ally in team messages 23 of 23.

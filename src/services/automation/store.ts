@@ -82,6 +82,8 @@ export const ensureAutomationTables = () => {
         CONSTRAINT "automation_runs_pkey" PRIMARY KEY ("id")
       )`);
       await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "automation_runs_started" ON "automation_runs" ("startedAt")`);
+      await db.$executeRawUnsafe(`ALTER TABLE "automation_runs" ADD COLUMN IF NOT EXISTS "note" TEXT`);
+      await db.$executeRawUnsafe(`ALTER TABLE "automation_runs" ADD COLUMN IF NOT EXISTS "answerSample" TEXT`);
       await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "automation_drafts" (
         "id" TEXT NOT NULL,
         "feature" TEXT NOT NULL,
@@ -155,7 +157,41 @@ export async function patchState(patch: Record<string, any>) {
 
 /* ----------------------------- Runs ----------------------------- */
 
-export type Run = { id: string; feature: FeatureKey; inputTokens: number; outputTokens: number; searches: number; costUsd: number; items: number; mode: 'claude' | 'default' };
+export type Run = {
+  id: string;
+  feature: FeatureKey;
+  inputTokens: number;
+  outputTokens: number;
+  searches: number;
+  costUsd: number;
+  items: number;
+  mode: 'claude' | 'default';
+  /** What Claude came back with, and why items were left out, for the run's note (22 Dec 2026). */
+  found?: number;
+  skips?: Record<string, number>;
+  notes?: string[];
+  /** The start of Claude's last answer, kept so an empty run can be checked. */
+  sample?: string;
+};
+
+/** Counts something Claude returned that was not drafted, with the reason in plain words. */
+export function skip(run: Run, reason: string) {
+  run.skips = run.skips || {};
+  run.skips[reason] = (run.skips[reason] || 0) + 1;
+}
+export function noteRun(run: Run, text: string) {
+  run.notes = run.notes || [];
+  if (!run.notes.includes(text)) run.notes.push(text);
+}
+/** One line for the admin and the server log: what was found, what was kept and why the rest was not. */
+export function runNote(run: Run) {
+  const parts: string[] = [];
+  if (run.found !== undefined) parts.push(`Claude returned ${run.found} ${run.found === 1 ? 'item' : 'items'}, ${run.items} kept`);
+  const skips = Object.entries(run.skips || {});
+  if (skips.length) parts.push(`Left out: ${skips.map(([r, n]) => `${r} (${n})`).join(', ')}`);
+  for (const n of run.notes || []) parts.push(n);
+  return parts.join('. ').slice(0, 900) || null;
+}
 
 export async function startRun(feature: FeatureKey, manual: boolean, mode: 'claude' | 'default'): Promise<Run> {
   await ensureAutomationTables();
@@ -185,7 +221,7 @@ export async function saveRunUsage(run: Run) {
 export async function finishRun(run: Run, status: 'done' | 'failed' | 'stopped', error?: string) {
   await db.$executeRawUnsafe(
     `UPDATE "automation_runs" SET "status" = $2, "error" = $3, "items" = $4, "inputTokens" = $5, "outputTokens" = $6,
-       "searches" = $7, "costUsd" = $8, "finishedAt" = CURRENT_TIMESTAMP WHERE "id" = $1`,
+       "searches" = $7, "costUsd" = $8, "note" = $9, "answerSample" = $10, "finishedAt" = CURRENT_TIMESTAMP WHERE "id" = $1`,
     run.id,
     status,
     error ? error.slice(0, 500) : null,
@@ -194,6 +230,8 @@ export async function finishRun(run: Run, status: 'done' | 'failed' | 'stopped',
     run.outputTokens,
     run.searches,
     run.costUsd,
+    runNote(run),
+    run.sample ? run.sample.slice(0, 4000) : null,
   );
 }
 

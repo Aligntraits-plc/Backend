@@ -1,6 +1,6 @@
 import { db } from '../../config/db';
 import { sendNotice, siteUrl } from '../rolesMail';
-import { getSettings, monthStart, Run, saveRunUsage, saveSettings, spendSince } from './store';
+import { getSettings, monthStart, noteRun, Run, saveRunUsage, saveSettings, spendSince } from './store';
 
 /*
   One place that talks to the Claude API (21 Dec 2026).
@@ -137,7 +137,12 @@ export async function askClaude(a: Ask): Promise<string> {
       ]
     : undefined;
   const messages: any[] = [{ role: 'user', content: a.prompt }];
+  // With web search Claude often says what it will look for, searches, then answers. Only the
+  // text after the last search result is the answer; the rest is kept as a fallback.
   let text = '';
+  let answer = '';
+  // Searches add page text to the reply's input, and Claude writes more around them, so give it room.
+  const maxTokens = a.webSearch ? Math.max(a.maxTokens ?? 1500, 4000) : a.maxTokens ?? 1500;
   // A long web search can pause a turn; continue it up to 3 times.
   for (let round = 0; round < 4; round++) {
     const res = await fetcher(API_URL, {
@@ -147,7 +152,7 @@ export async function askClaude(a: Ask): Promise<string> {
         'x-api-key': process.env.ANTHROPIC_API_KEY as string,
         'anthropic-version': '2023-06-01',
       },
-      body: JSON.stringify({ model: MODEL, max_tokens: a.maxTokens ?? 1500, system: a.system, messages, ...(tools ? { tools } : {}) }),
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system: a.system, messages, ...(tools ? { tools } : {}) }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.status !== 200) {
@@ -169,14 +174,51 @@ export async function askClaude(a: Ask): Promise<string> {
     a.run.costUsd += costOf(u);
     await saveRunUsage(a.run);
     const parts = Array.isArray(body.content) ? body.content : [];
-    text += parts.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('');
+    const textOf = (list: any[]) => list.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('');
+    text += textOf(parts);
+    let lastTool = -1;
+    parts.forEach((p: any, i: number) => {
+      if (p?.type === 'web_search_tool_result' || p?.type === 'server_tool_use') lastTool = i;
+    });
+    answer = lastTool >= 0 ? textOf(parts.slice(lastTool + 1)) : answer + textOf(parts);
+    if (body.stop_reason === 'max_tokens') noteRun(a.run, 'Claude ran out of room to answer');
     if (body.stop_reason !== 'pause_turn') break;
     messages.push({ role: 'assistant', content: parts });
   }
   // Reached the budget with this call: stop before the next one.
   const s = await getSettings();
   if ((await spendSince(monthStart())) >= s.budgetUsd) await stopAutomation('budget');
-  return text.trim();
+  const out = (answer.trim() ? answer : text).trim();
+  a.run.sample = out.slice(0, 4000);
+  return out;
+}
+
+/**
+  Asks Claude and reads the JSON in its answer. When the answer has no readable JSON (for
+  example Claude wrote its findings as sentences after searching), one short extra request
+  without search turns that answer into the JSON shape. That costs a fraction of a cent.
+*/
+export async function askJson<T = any>(a: Ask, shape: string): Promise<T | null> {
+  const text = await askClaude({ ...a, prompt: `${a.prompt}\nAnswer with JSON only, in this shape: ${shape}` });
+  const parsed = extractJson<T>(text);
+  if (parsed) return parsed;
+  if (!text) {
+    noteRun(a.run, 'Claude gave no answer');
+    return null;
+  }
+  const fixed = extractJson<T>(
+    await askClaude({
+      run: a.run,
+      system: 'You turn research notes into JSON. You never add facts, links or quotes that are not in the notes.',
+      prompt: `Turn these notes into JSON in exactly this shape: ${shape}
+Use only facts, links and quotes that appear in the notes. If nothing in them fits, use the empty form of the shape.
+Notes:
+${text.slice(0, 12000)}`,
+      maxTokens: 3000,
+    }),
+  );
+  if (!fixed) noteRun(a.run, "Claude's answer could not be read");
+  return fixed;
 }
 
 /** The first JSON object or array in a reply, or null. */
