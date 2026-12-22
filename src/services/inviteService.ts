@@ -13,6 +13,7 @@ import { INVITABLE_STAFF, isAdmin, isPanelStaff, isSuperAdmin, roleLabel } from 
 import { sendNotice, siteUrl } from './rolesMail';
 import { createAmbassadorProfile } from './ambassadorService';
 import { joinSchoolChannel } from './partnerSchoolService';
+import { markStaffStudent, noteActivity } from './teamActivity';
 
 type Actor = { id: string; role: string; firstname?: string | null };
 
@@ -63,7 +64,7 @@ function present(r: InviteRow, schoolName?: string | null) {
   };
 }
 
-async function sendInviteEmail(row: InviteRow, token: string, schoolName: string | null, actor: Actor) {
+async function sendInviteEmail(row: InviteRow, token: string, schoolName: string | null, actor: Actor, alsoStudent = false) {
   const link = `${siteUrl()}/invite/${token}`;
   const what =
     row.role === 'COUNSELLOR'
@@ -78,10 +79,15 @@ async function sendInviteEmail(row: InviteRow, token: string, schoolName: string
           'As an ambassador you keep everything you have as a student, and you also get an ambassador tag in Community and your own invite link to bring other students in.',
           'Open the link below to accept. If you do not have an AlignTraits account yet, you will set one up there.',
         ]
-      : [
-          `${actor.firstname || 'The AlignTraits team'} has invited you to join ${what}.`,
-          'Open the link below to set your name and password. After that you can sign in.',
-        ];
+      : alsoStudent
+        ? [
+            `${actor.firstname || 'The AlignTraits team'} has invited you to join ${what}.`,
+            'You already have an AlignTraits student account with this email. Open the link below to accept. You keep your results, plan and payments, and sign in to the admin panel with the same email and password.',
+          ]
+        : [
+            `${actor.firstname || 'The AlignTraits team'} has invited you to join ${what}.`,
+            'Open the link below to set your name and password. After that you can sign in.',
+          ];
   if (row.role === 'UNIVERSITY') {
     const uni = schoolName || 'your university';
     return sendNotice({
@@ -196,9 +202,13 @@ export async function createInviteService(actor: Actor, input: Record<string, un
       const profile = await db.ambassadorProfile.findUnique({ where: { userId: existing.id } });
       if (profile) return fail(409, profile.active ? 'This student is already an ambassador.' : 'This student is a paused ambassador. Switch them back on in the ambassador list.');
     }
-  } else if (existing) {
-    if (existing.role === 'USER') return fail(409, 'This email already has a student account. Use a different email address for the staff account.');
+  } else if (existing && existing.role !== 'USER') {
     return fail(409, `This email already has an account (${roleLabel(existing.role)}). ${isPanelStaff(existing) ? 'Change their role in the team list.' : ''}`.trim());
+  }
+  // 22 Dec 2026: a student can be invited to the team. They keep their student account and data.
+  const alsoStudent = !!existing && existing.role === 'USER' && role !== 'AMBASSADOR' && role !== 'COUNSELLOR' && role !== 'UNIVERSITY';
+  if (existing && existing.role === 'USER' && (role === 'COUNSELLOR' || role === 'UNIVERSITY')) {
+    return fail(409, 'This email already has a student account. Use a work email for this account.');
   }
 
   // One live invitation per address: a new one replaces any older one.
@@ -218,10 +228,18 @@ export async function createInviteService(actor: Actor, input: Record<string, un
       expiresAt: new Date(Date.now() + INVITE_DAYS * DAY),
     },
   });
-  const sent = await sendInviteEmail(row, token, school?.name ?? null, actor);
+  const sent = await sendInviteEmail(row, token, school?.name ?? null, actor, alsoStudent);
+  noteActivity({ area: role === 'AMBASSADOR' ? 'Partners' : role === 'COUNSELLOR' ? 'Partners' : 'Team', summary: `invited ${email} as ${roleLabel(role).toLowerCase()}${alsoStudent ? ' (they have a student account)' : ''}`, link: '/admin/team' });
+  let studentNote = '';
+  if (alsoStudent && existing) {
+    const name = existing.firstname && existing.firstname !== 'Student' ? existing.firstname.trim() : '';
+    const [he, his] = existing.gender === 'MALE' ? ['he', 'his'] : existing.gender === 'FEMALE' ? ['she', 'her'] : ['they', 'their'];
+    const s3 = he === 'they' ? '' : 's';
+    studentNote = ` This email has a student account. When ${name || 'they'} accept${name ? 's' : ''}, ${he} keep${s3} ${his} results, plan and payments, and get${s3} team access with the same sign in.`;
+  }
   return ok(
-    { ...present(row, school?.name), emailSent: sent },
-    sent ? `Invitation sent to ${email}` : `Invitation saved, but the email could not be sent. Use "Send again" in a moment.`,
+    { ...present(row, school?.name), emailSent: sent, alsoStudent },
+    sent ? `Invitation sent to ${email}.${studentNote}` : `Invitation saved, but the email could not be sent. Use "Send again" in a moment.`,
     201
   );
 }
@@ -271,7 +289,8 @@ export async function resendInviteService(actor: Actor, id: string) {
     : updated.universityId
       ? await db.partnerUniversity.findUnique({ where: { id: updated.universityId }, select: { name: true } })
       : null;
-  const sent = await sendInviteEmail(updated, token, school?.name ?? null, actor);
+  const holder = (INVITABLE_STAFF as readonly string[]).includes(updated.role) ? await findUserByEmail(updated.email) : null;
+  const sent = await sendInviteEmail(updated, token, school?.name ?? null, actor, holder?.role === 'USER');
   if (!sent) return fail(502, 'The email could not be sent. Please try again in a moment.');
   return ok(present(updated, school?.name), `Invitation sent again to ${updated.email}`);
 }
@@ -306,6 +325,8 @@ export async function readInviteService(token: unknown) {
     schoolName: school?.name ?? null,
     // An ambassador who already has a password just confirms; everyone else sets one.
     needsPassword: !user || !user.password,
+    // 22 Dec 2026: a student invited to the team keeps their account and adds team access.
+    hasStudentAccount: !!user && user.role === 'USER' && (INVITABLE_STAFF as readonly string[]).includes(row.role),
     firstname: user?.firstname && user.firstname !== 'Student' ? user.firstname : '',
     lastname: user?.lastname && user.lastname !== 'AlignTraits' ? user.lastname : '',
   });
@@ -323,7 +344,8 @@ export async function acceptInviteService(token: unknown, body: Record<string, u
   const existing = await findUserByEmail(row.email);
   const needsPassword = !existing || !existing.password;
 
-  if (row.role !== 'AMBASSADOR' && existing) {
+  const studentToStaff = !!existing && existing.role === 'USER' && (INVITABLE_STAFF as readonly string[]).includes(row.role);
+  if (row.role !== 'AMBASSADOR' && existing && !studentToStaff) {
     return fail(409, 'This email already has an AlignTraits account. Ask the person who invited you to use a different email.');
   }
   if (row.role === 'AMBASSADOR' && existing && existing.role !== 'USER') {
@@ -358,6 +380,16 @@ export async function acceptInviteService(token: unknown, body: Record<string, u
           });
       await createAmbassadorProfile(user.id, row.invitedById);
       return ok({ role: 'AMBASSADOR', email: user.email, login: '/login' }, 'You are now an AlignTraits ambassador. Sign in to see your invite link.');
+    }
+
+    if (studentToStaff && existing) {
+      // The student account gets team access. Results, plan and payments stay as they are.
+      await db.user.update({
+        where: { id: existing.id },
+        data: { role: row.role as any, ...(needsPassword ? { ...names, password } : {}), emailVerified: existing.emailVerified ?? new Date() },
+      });
+      await markStaffStudent(existing.id);
+      return ok({ role: row.role, email: existing.email, login: '/admin/login', alsoStudent: true }, 'Team access added to your account. Sign in to the admin panel with the same email and password.');
     }
 
     const user = await db.user.create({

@@ -1,5 +1,7 @@
 // import { sendAdminSetupEmail } from './mailService'; // Import your email service
 import bcrypt from 'bcryptjs';
+import { staffStudentIds, unmarkStaffStudent } from './teamActivity';
+import { DELETED_ID, pendingDeletions } from './accountDeletion';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
@@ -260,6 +262,17 @@ export const deleteAdminProfileService = async (
       return { status: 400, message: 'This is the only super admin, so it cannot be removed.' };
     }
 
+    // 22 Dec 2026: someone who was a student before joining the team becomes a student again.
+    if ((await staffStudentIds()).has(adminId)) {
+      await updateUser(adminId, { role: 'USER' as any });
+      await unmarkStaffStudent(adminId);
+      return {
+        status: 200,
+        message: `${adminToDelete.firstname} is no longer on the team. Their student account stays with all their data.`,
+        data: { id: adminId, keptAsStudent: true },
+      };
+    }
+
     await deleteUser(adminId);
 
     // Send delete notification email
@@ -309,6 +322,7 @@ export const listAdminsService = async () => {
     },
   });
 
+  const students = await staffStudentIds();
   return {
     status: 200,
     message: 'Admin list retrieved',
@@ -319,6 +333,7 @@ export const listAdminsService = async () => {
       email: user.email,
       contactNumber: user.contactNumber,
       role: user.role,
+      alsoStudent: students.has(user.id),
     })),
   };
 };
@@ -327,12 +342,18 @@ export const listAdminsService = async () => {
 export const getUsersByAdminService = async () => {
   const excludedRoles = ['ADMIN', 'SUPER_ADMIN', 'ANALYST', 'CONTENT_MANAGER'];
 
+  // Staff who are also students are counted as students, with a Team tag (22 Dec 2026).
+  const teamStudents = await staffStudentIds();
+  const deleting = await pendingDeletions();
   const users = await db.user.findMany({
     where: {
-      role: {
-        notIn: excludedRoles as any, // Exclude the specified admin roles
-      },
-      id: { not: 'ally-aligntraits' }, // Ally, the AI assistant's account (21 Dec 2026)
+      OR: [
+        { role: { notIn: excludedRoles as any } }, // Exclude the specified admin roles
+        ...(teamStudents.size ? [{ id: { in: Array.from(teamStudents) } }] : []),
+      ],
+      // Ally, the AI assistant's account (21 Dec 2026), and the shared account kept payments
+      // and Community posts move to when a student deletes their account (22 Dec 2026).
+      id: { notIn: ['ally-aligntraits', DELETED_ID] },
     },
   });
 
@@ -346,6 +367,8 @@ export const getUsersByAdminService = async () => {
       email: user.email,
       gender: user.gender,
       region: user.region,
+      team: teamStudents.has(user.id) && user.role !== 'USER',
+      deletingOn: deleting.get(user.id) ?? null,
     })),
   };
 };

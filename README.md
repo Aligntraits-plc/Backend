@@ -1,34 +1,43 @@
-# AlignTraits backend update (22 Dec 2026): data check twice a year, changed courses, Ally on reports
+# AlignTraits backend update (22 Dec 2026): delete account, students on the team, Team activity
 
-Copy these files over the same paths in the backend repo and redeploy on Railway. Deploy after every earlier zip of 20, 21 and 22 Dec (the last one was aligntraits-backend-automatefix-2026-12-21.zip). Then deploy the matching frontend zip. New tables (course_changes, course_suggestions, course_change_seen, school_ranking_updates, ally_course_picks) are created by themselves on first use. Nothing to run by hand.
+Copy these files over the same paths in the backend repo and redeploy on Railway. Deploy after aligntraits-backend-datacheck-2026-12-22.zip, then deploy the matching frontend zip. New tables (account_deletions, team_activity, staff_students) are created by themselves on first use. Nothing to run by hand.
 
-## 1. Course and university data check (replaces the weekly fee check)
-- The year, West Africa Time: round 1 from 1 January to 31 March and round 2 from 1 July to 30 September check every university. A catch-up week follows each round (1 to 7 April, 1 to 7 October). Off the rest of the year.
-- It runs every day at 3:00 a.m. during a round. Each run checks the universities left divided by the days left, so the round always finishes, even after days with Automate off. A university that fails is tried again the next day. The catch-up week finishes anything left over and looks for new universities again.
-- For each university it checks tuition, acceptance fee, cut-off (the total of the UTME subject scores), UTME subjects (with options such as Chemistry or Biology), O'level subjects and grades, the course page link, and courses no longer offered. It also looks for courses we don't have, and the Times Higher Education and uniRank positions in Nigeria.
-- Once a round it looks for NUC-licensed universities we don't have. When you approve one, its courses are looked for straight away and arrive as New course drafts.
-- Sources: the university's own site first, then JAMB, NUC and well-known education sites. Drafts from other sites are labelled "Unofficial source". Course page links and "no longer offered" only count from the university's own site. Rankings only count from the ranking body's own site.
-- Requirement, cut-off, new course, new university and "no longer offered" drafts always need a person, even with Auto approve on. Fees, course page links and rankings can go live on their own if you switch Auto approve on.
-- Data check drafts now wait 90 days in the Review queue (others still 14). A draft you reject isn't drafted again for 4 months.
-- Rankings stay admin only until the first full round has checked every university. Then the approved ones show on course cards with the ranking body and year.
-- Run now outside a round is an extra check and doesn't use up the next round.
-- Cost: about $0.05 a university, so roughly $14 to $25 a round, depending on how many courses each university has.
+After deploying, remove WETRO_API_KEY from Railway. Nothing uses it now.
 
-## 2. "This course changed"
-- Every change to a course's fees, cut-off or requirements is recorded, whether you approve a draft or edit the course in Schools and courses or the admission logic upload.
-- A student who saved the course, or was shown it as one of their top picks, sees one note on the dashboard and on the course page, until they tap "Re-check my matches" or "Not now".
-- New routes: GET /career/changes and POST /career/changes/seen. The course page now sends changedAt and changedWhat; saved courses send changedAt.
+## 1. Deleting an account
+- A student deletes their own account in Settings, Password and security, with their password. Students who signed up with Google and never set a password type DELETE instead.
+- The account is deleted 3 days later unless they tap Keep my account. Until then everything works as usual. A check runs every 10 minutes and deletes accounts whose 3 days are over.
+- Two emails: "will be deleted on ..." (with Keep my account) when they ask, and "has been deleted" when it is done.
+- Admins see a pending deletion on the student's profile and can cancel it. Super admins can delete a student's account straight away, with a reason and the student's email typed to confirm.
+- What is deleted: results, reports, career and course matches, saved courses, applications, profile, parents and guardians, school link, private chats and Team messages. Parent report links stop working because the report is gone.
+- What is kept: payment records and partner referral records, without the name or email. They move to one shared "Deleted student" account that can never sign in and is hidden from the Students list. Community posts stay and show as "Deleted student".
+- The deletion record keeps only the account id, the dates, who asked and the reason.
+- Everything happens in one database transaction, so a failure leaves the account as it was.
+- Only student accounts can be deleted this way. A team member must be removed from the team first.
+- New routes: GET, POST and DELETE /account/deletion; GET /admin/students/:id/account; POST /admin/students/:id/deletion/cancel (admins); POST /admin/students/:id/delete (super admins).
+- To pause the 10 minute check, set ACCOUNT_DELETION_SCHEDULE=off.
 
-## 3. Ally on reports
-- A new Automate feature with three switches: personality report, career picks, course picks.
-- Report and careers: when a student finishes the survey, Ally writes the report and picks the 4 careers from the careers AlignTraits has courses for. No name or email is sent. The older career record and the survey reply are kept in step with Ally's careers.
-- Course picks: Ally chooses the Reach, Realistic match and Safety net picks for a career, only from the courses the rules put in that tier, each at a different university, with a one line reason. The admission check, chances, costs and labels stay with the rules. A practice score what-if always uses the rules. The parent link only uses picks already made.
-- Every answer is kept, so the page, the parent link and the printout match. If Automate or the part is off, the credit or budget runs out, or Ally takes longer than 8 seconds (ALLY_REPORT_TIMEOUT_MS), the rules decide.
-- Students see no AI label, as you decided on the design.
+## 2. Students on the team
+- A super admin can now invite an email that already has a student account as admin, super admin or content manager. The success message says they keep their results, plan and payments.
+- When they accept, the same account gets the team role. A student who signed up with Google sets a password on the invitation page, so they can sign in to the admin panel.
+- They show in the Students list with a Team tag, and in the team list as "Also a student".
+- Remove from team makes them a student again with all their data. Staff who were never students are removed as before.
+- Counsellor and university invitations still need a work email.
+
+## 3. Team activity (super admins)
+- Every change made in the admin panel by admins, super admins and content managers is written down: who, what, when and the area. Admin sign ins are written down too, with the browser and system, for example "Chrome, Windows". No location is looked up.
+- Areas: Students, Courses, Review queue, Community, Team, Automate, Sign in, Partners, plus Content, Website and Requests for actions the design didn't cover (quiz, news, scholarships, website sections, listing requests).
+- Course edits say what changed, for example "changed tuition for Nursing Science, Lakeside University from ₦1,250,000 to ₦1,380,000".
+- Entries can't be edited or deleted: the database refuses it. They are kept for 12 months, then removed by a daily clean up.
+- It records actions from the day this is deployed. Nothing before that.
+- New routes: GET /admin/team/activity (filters: person, area, when, search, before), /admin/team/activity/people (staff cards: last active, actions in the last 7 days), /admin/team/activity/areas and /admin/team/activity.csv. The CSV never starts a cell with = + - or @, so it can't run as a spreadsheet formula.
+
+## 4. Wetrocloud switched off
+- /wetrocloud/eligible and POST /career/answers now answer 410 "This address is no longer used." The career report, careers and courses already use AlignTraits' own rules and Ally.
 
 ## Files
-- New: src/services/automation/dataCheck.ts, courseChanges.ts, allyReports.ts.
-- Changed: automation/features.ts, service.ts, store.ts; admission/courseMatchService.ts, coursePageService.ts; careerReport/careerReportService.ts; careerPathService.ts; schoolService.ts and admissionLogicServices.ts (record admin course edits); routes/careerPathRoutes.ts.
+- New: src/services/accountDeletion.ts, src/services/teamActivity.ts, src/routes/accountRoutes.ts.
+- Changed: src/app.ts (activity log on every change request, deletion schedule), src/api/index.ts, src/services/inviteService.ts, src/services/superAdminServices.ts (Remove from team, Students list tags), src/services/schoolService.ts (course edit sentence), src/routes/careerPathRoutes.ts.
 
 ## Checks
-Typecheck: no new errors. Tests: data check, changed courses and Ally on reports 50 of 50 (new); Automate 67 of 67; Ally in team messages 23 of 23; course page 37, matching, rules and report writer suites all pass.
+Typecheck: no new errors. Tests: delete account, students on the team and Team activity 95 of 95 (new, against a real Postgres database); Automate 67, Ally in team messages 23, data check 50, course page 37, and the matching, rules, plans, quiz, university and sign in suites all pass.

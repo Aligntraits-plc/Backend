@@ -15,7 +15,6 @@ import AdmissionLogicRoutes from '../routes/admissionLogicRoute';
 import AdminResetRoutes from '../routes/admin/adminPasswordResetRoutes';
 import CareerRoutes from '../routes/careerPathRoutes';
 import AdmissionDataRoutes from '../routes/admissionDataRoutes';
-import WetrocloudEligibilityRoutes from '../routes/eligibiltyRoutes';
 import ServerEligibilityRoutes from '../routes/eligibility/serverEligibilityRoute';
 import CourseCategoriesRoutes from '../routes/courseCategoriesRoutes';
 import PaymentRoutes from '../routes/paymentRoutes';
@@ -31,6 +30,7 @@ import GrowthRoutes from '../routes/growthRoutes';
 import UniversityRoutes from '../routes/universityRoutes';
 import SiteSettingsRoutes from '../routes/siteSettingsRoutes';
 import AutomationRoutes from '../routes/automationRoutes';
+import AccountRoutes from '../routes/accountRoutes';
 
 const router = express.Router();
 
@@ -56,7 +56,11 @@ router.use('/admin-reset', AdminResetRoutes);
 router.use('/career', CareerRoutes);
 router.use('/admission-data', AdmissionDataRoutes);
 router.use('/server/eligible', ServerEligibilityRoutes);
-router.use('/wetrocloud/eligible', WetrocloudEligibilityRoutes);
+// Switched off (22 Dec 2026): the old Wetrocloud AI eligibility check. The website no longer
+// uses it, and it could run up charges on the Wetrocloud account.
+router.use('/wetrocloud/eligible', (_req, res) => {
+  res.status(410).json({ ok: false, message: 'This address is no longer used.' });
+});
 router.use('/categories/course', CourseCategoriesRoutes);
 router.use('/payment', PaymentRoutes);
 router.use('/feedback', FeedbackRoutes);
@@ -74,5 +78,6 @@ router.use('/', RolesRoutes);
 // Website switches: Finances on or off (20 Dec 2026)
 router.use('/', SiteSettingsRoutes);
 router.use('/', AutomationRoutes);
+router.use('/', AccountRoutes);
 
 export default router;

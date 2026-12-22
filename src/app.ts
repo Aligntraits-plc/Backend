@@ -14,6 +14,8 @@ import { ensureUniversityTables } from './services/university/universityTables';
 import { ensureOneRecordPerStudent } from './services/academicRecordStore';
 import { startNewsSchedule } from './services/newsService';
 import { startAutomationSchedule } from './services/automation/service';
+import { activityMiddleware } from './services/teamActivity';
+import { startDeletionSchedule } from './services/accountDeletion';
 
 require('dotenv').config();
 
@@ -38,6 +40,8 @@ app.get<{}, MessageResponse>('/', (req, res) => {
   });
 });
 
+// Team activity: every change made by admin panel staff is written down (22 Dec 2026).
+app.use('/api/v1', activityMiddleware);
 app.use('/api/v1', api);
 // Start the cron job when the application starts
 scheduleClearBulkOperationFailuresJob();
@@ -50,6 +54,8 @@ ensureOneRecordPerStudent();
 // Education news: fetch approved sources every 6 hours (admins publish what students see).
 startNewsSchedule();
 startAutomationSchedule();
+// Accounts whose 3 days are over are deleted every 10 minutes; old team activity goes daily.
+startDeletionSchedule();
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);

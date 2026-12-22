@@ -1,5 +1,6 @@
 // services/schoolService.ts
 import { changedFields, recordCourseChange } from './automation/courseChanges';
+import { noteCourseEdit } from './teamActivity';
 import { UploadApiErrorResponse, UploadApiResponse } from 'cloudinary';
 const { nanoid } = require('nanoid');
 
@@ -434,6 +435,8 @@ export const updateCourseService = async ({
     });
     // Students who saved or were suggested this course hear that it changed (22 Dec 2026).
     await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin');
+    // Team activity: the sentence with the old and new tuition or cut-off.
+    noteCourseEdit(existingCourse as any, updatedCourse as any);
 
     // Validate userId before logging action history
     let userExists = false;

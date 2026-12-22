@@ -2,7 +2,6 @@ import express from 'express';
 import { rateLimit } from '../middlewares/rateLimit';
 import { loginRequired } from '../middlewares/auth';
 import {
-  submitCareerAnswers,
   getCareerPath,
   submitServerCareerAnswers,
   getRecommendedCourses,
@@ -31,7 +30,11 @@ interface WetrocloudResponse {
 
 const router = express.Router();
 
-router.post<{}, WetrocloudResponse>('/answers', submitCareerAnswers);
+// Switched off (22 Dec 2026): the old Wetrocloud AI survey route. The website sends surveys to
+// /answers/server (rules, no AI) and /survey (signed in).
+router.post('/answers', (_req, res) => {
+  res.status(410).json({ ok: false, message: 'This address is no longer used.' });
+});
 
 // Visitors' survey (no login). Limited per address; an email that already has a
 // password must sign in first (see submitAnswersServiceServer).
