@@ -678,7 +678,10 @@ export const presentTeamMessage = (m: TeamRow) => ({
   author: isAlly(m.senderId)
     ? { name: 'Ally', initials: 'AT', ally: true }
     : m.fromStaff
-      ? { name: m.sender ? `${m.sender.firstname} · AlignTraits team` : 'AlignTraits team', initials: 'AT' }
+      ? // 22 Dec 2026: the person's name ("Oluwatosin A.") and own initials; the verified badge comes from the page.
+        m.sender
+        ? { name: displayName(m.sender), initials: initialsOf(m.sender) }
+        : { name: 'AlignTraits team', initials: 'AT' }
       : { name: displayName(m.sender), initials: initialsOf(m.sender) },
 });
 
