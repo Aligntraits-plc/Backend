@@ -1,25 +1,34 @@
-# AlignTraits backend fix (21 Dec 2026, late): Automate runs that made no drafts
+# AlignTraits backend update (22 Dec 2026): data check twice a year, changed courses, Ally on reports
 
-Four files in src/services/automation: claude.ts, features.ts, service.ts, store.ts. Copy them over the same files and redeploy on Railway. This includes last night's search fix (the "Country code NG" error), so you can skip that zip. Deploy after every other zip of 20 and 21 Dec. The table change (two new columns on automation_runs) happens by itself on first use.
+Copy these files over the same paths in the backend repo and redeploy on Railway. Deploy after every earlier zip of 20, 21 and 22 Dec (the last one was aligntraits-backend-automatefix-2026-12-21.zip). Then deploy the matching frontend zip. New tables (course_changes, course_suggestions, course_change_seen, school_ranking_updates, ally_course_picks) are created by themselves on first use. Nothing to run by hand.
 
-## What was wrong
-- After a web search, Claude often writes what it found as sentences, or says what it will look for before searching. The code only read JSON, so those answers were thrown away without a trace. That is the most likely reason the course data check, key dates, news and scholarships made no drafts.
-- Search requests had too little room to answer (1,500 tokens), so a long answer could be cut off halfway.
-- Ally in the channels skipped every channel on Run now, because the weekly digest had just posted there as Ally (one Ally post a day per channel).
-- Nothing recorded why a run made no drafts.
+## 1. Course and university data check (replaces the weekly fee check)
+- The year, West Africa Time: round 1 from 1 January to 31 March and round 2 from 1 July to 30 September check every university. A catch-up week follows each round (1 to 7 April, 1 to 7 October). Off the rest of the year.
+- It runs every day at 3:00 a.m. during a round. Each run checks the universities left divided by the days left, so the round always finishes, even after days with Automate off. A university that fails is tried again the next day. The catch-up week finishes anything left over and looks for new universities again.
+- For each university it checks tuition, acceptance fee, cut-off (the total of the UTME subject scores), UTME subjects (with options such as Chemistry or Biology), O'level subjects and grades, the course page link, and courses no longer offered. It also looks for courses we don't have, and the Times Higher Education and uniRank positions in Nigeria.
+- Once a round it looks for NUC-licensed universities we don't have. When you approve one, its courses are looked for straight away and arrive as New course drafts.
+- Sources: the university's own site first, then JAMB, NUC and well-known education sites. Drafts from other sites are labelled "Unofficial source". Course page links and "no longer offered" only count from the university's own site. Rankings only count from the ranking body's own site.
+- Requirement, cut-off, new course, new university and "no longer offered" drafts always need a person, even with Auto approve on. Fees, course page links and rankings can go live on their own if you switch Auto approve on.
+- Data check drafts now wait 90 days in the Review queue (others still 14). A draft you reject isn't drafted again for 4 months.
+- Rankings stay admin only until the first full round has checked every university. Then the approved ones show on course cards with the ranking body and year.
+- Run now outside a round is an extra check and doesn't use up the next round.
+- Cost: about $0.05 a university, so roughly $14 to $25 a round, depending on how many courses each university has.
 
-## The fix
-1. Only Claude's text after the last search result is read as the answer.
-2. Search requests get room for 4,000 tokens.
-3. When an answer has no readable JSON, one extra request without search turns it into the shape. It may only use facts, links and quotes from the answer. That costs a fraction of a cent.
-4. Every run now records what Claude returned, how many were kept and why the rest were left out. For example: "Claude returned 3 items, 1 kept. Left out: date already passed (1), link not on an official exam site (1)". Other examples are "Quiet hours", "No question in the public channels has gone 2 days without an answer" and "Claude ran out of room to answer".
-5. Each run writes one line to the server log, starting with [automate]. When a run asked Claude and got nothing usable, the start of Claude's answer is logged too. On Railway: your backend service, Deployments, View logs, then search "[automate]".
-6. Ally in the channels: Run now drafts for every channel while Auto approve is off, because nothing posts until you approve it. With Auto approve on, it still keeps to one Ally post a day per channel.
+## 2. "This course changed"
+- Every change to a course's fees, cut-off or requirements is recorded, whether you approve a draft or edit the course in Schools and courses or the admission logic upload.
+- A student who saved the course, or was shown it as one of their top picks, sees one note on the dashboard and on the course page, until they tap "Re-check my matches" or "Not now".
+- New routes: GET /career/changes and POST /career/changes/seen. The course page now sends changedAt and changedWhat; saved courses send changedAt.
 
-The admin API now sends this note with each feature's last run. Showing it on the Automate page is a small design change, waiting for approval.
+## 3. Ally on reports
+- A new Automate feature with three switches: personality report, career picks, course picks.
+- Report and careers: when a student finishes the survey, Ally writes the report and picks the 4 careers from the careers AlignTraits has courses for. No name or email is sent. The older career record and the survey reply are kept in step with Ally's careers.
+- Course picks: Ally chooses the Reach, Realistic match and Safety net picks for a career, only from the courses the rules put in that tier, each at a different university, with a one line reason. The admission check, chances, costs and labels stay with the rules. A practice score what-if always uses the rules. The parent link only uses picks already made.
+- Every answer is kept, so the page, the parent link and the printout match. If Automate or the part is off, the credit or budget runs out, or Ally takes longer than 8 seconds (ALLY_REPORT_TIMEOUT_MS), the rules decide.
+- Students see no AI label, as you decided on the design.
 
-## Prompts
-automate-prompts-2026-12-21.md in this zip lists every prompt and the checks each draft must pass. It is for reading only, not for the repo.
+## Files
+- New: src/services/automation/dataCheck.ts, courseChanges.ts, allyReports.ts.
+- Changed: automation/features.ts, service.ts, store.ts; admission/courseMatchService.ts, coursePageService.ts; careerReport/careerReportService.ts; careerPathService.ts; schoolService.ts and admissionLogicServices.ts (record admin course edits); routes/careerPathRoutes.ts.
 
 ## Checks
-Typecheck: no new errors. Automate tests 65 of 65, including a real-shaped web search answer written in sentences. Ally in team messages 23 of 23.
+Typecheck: no new errors. Tests: data check, changed courses and Ally on reports 50 of 50 (new); Automate 67 of 67; Ally in team messages 23 of 23; course page 37, matching, rules and report writer suites all pass.

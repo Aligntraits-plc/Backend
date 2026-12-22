@@ -25,10 +25,12 @@ export const FEATURE_KEYS = [
   'parentWeekly',
   'practiceCheck',
   'allyTeam',
+  'allyReports',
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
-export type FeatureSwitch = { on: boolean; auto: boolean };
+/** parts: the separate switches inside a feature (Ally on reports: report, careers, courses). */
+export type FeatureSwitch = { on: boolean; auto: boolean; parts?: Record<string, boolean> };
 export type AutomationSettings = {
   enabled: boolean;
   enabledBy: string | null;
@@ -138,7 +140,7 @@ export async function getSettings(): Promise<AutomationSettings> {
   const features = { ...DEFAULT_SETTINGS.features };
   for (const k of FEATURE_KEYS) {
     const f = (saved.features as any)?.[k];
-    if (f && typeof f.on === 'boolean') features[k] = { on: f.on, auto: !!f.auto };
+    if (f && typeof f.on === 'boolean') features[k] = { on: f.on, auto: !!f.auto, ...(f.parts && typeof f.parts === 'object' ? { parts: { ...f.parts } } : {}) };
   }
   return { ...DEFAULT_SETTINGS, ...saved, features };
 }
@@ -336,7 +338,10 @@ export async function expireOldDrafts() {
   await ensureAutomationTables();
   await db.$executeRawUnsafe(
     `UPDATE "automation_drafts" SET "status" = 'rejected', "decidedByName" = 'Expired after 14 days', "decidedAt" = CURRENT_TIMESTAMP
-     WHERE "status" = 'pending' AND "createdAt" < CURRENT_TIMESTAMP - INTERVAL '14 days'`,
+     WHERE "status" = 'pending' AND (
+       ("feature" <> 'dataCheck' AND "createdAt" < CURRENT_TIMESTAMP - INTERVAL '14 days')
+       -- Data check drafts wait longer: a round finds many, and they are worth reviewing.
+       OR ("feature" = 'dataCheck' AND "createdAt" < CURRENT_TIMESTAMP - INTERVAL '90 days'))`,
   );
 }
 

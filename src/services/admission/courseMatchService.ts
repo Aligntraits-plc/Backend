@@ -34,9 +34,11 @@ import { getPredicted, predictedExamsFor, predictedUtmeGeneral } from './predict
 import { reportForUser } from '../careerReport/careerReportService';
 import { careerLabel } from '../careerReport/reportWriter';
 import { partnerPicks, type PartnerTag } from '../university/studentSide';
+import { allyCoursePicks } from '../automation/allyReports';
+import { changedForStudent, noteSuggested } from '../automation/courseChanges';
 
 /* Career -> words that appear in course titles (and category names). */
-const CAREER_COURSES: Record<string, string[]> = {
+export const CAREER_COURSES: Record<string, string[]> = {
   IT: ['computer', 'software', 'information technology', 'cyber', 'information system', 'data science'],
   Engineering: ['engineering'],
   'Data Science': ['data science', 'statistics', 'computer science', 'mathematics'],
@@ -192,6 +194,7 @@ export type Match = {
   ambitious?: boolean;
   rankOrder: number;
   partner?: PartnerTag; // a live partner university course (5 December 2026): always labelled
+  reason?: string; // why Ally picked it, when Ally on reports picked this top pick (22 Dec 2026)
 };
 
 /**
@@ -318,7 +321,7 @@ export type CourseMatches = {
   budget?: number | null;
 };
 
-async function buildMatches(userId: string, career: string, practice?: number | null) {
+async function buildMatches(userId: string, career: string, practice?: number | null, opts: { cacheOnly?: boolean } = {}) {
   const report = await reportForUser(userId);
   if (!report) return { error: fail(404, 'Take the career survey first.', { code: 'NO_REPORT' }) };
   const careers = report.writing.careers.map((c) => c.key);
@@ -352,6 +355,40 @@ async function buildMatches(userId: string, career: string, practice?: number | 
   const { top, highScorer } = pickTop(primary, related, aboveAll);
   // Name the related career on the card.
   for (const t of Object.values(top)) if (t && t.fromCareer === 'related') t.fromCareer = related.find((r) => r.courseId === t.courseId)?.fromCareer || 'a related career';
+
+  // Ally on reports (22 Dec 2026): Ally may choose the pick in each tier, only from the courses the
+  // rules put in that tier. A practice what-if always uses the rules.
+  if (practice == null) {
+    const byQuality = (a: Match, b: Match) => a.rankOrder - b.rankOrder || b.chance - a.chance;
+    const candidates = [...primary.slice().sort(byQuality), ...related.slice().sort(byQuality)];
+    const account = await db.user.findUnique({ where: { id: userId }, select: { region: true } }).catch(() => null);
+    const picks = await allyCoursePicks({
+      userId,
+      career,
+      careerLabel: careerLabel(career),
+      candidates,
+      scores: report.scores,
+      region: (account as any)?.region || null,
+      cacheOnly: opts.cacheOnly,
+    }).catch(() => null);
+    if (picks) {
+      const chosen = (['reach', 'realistic', 'safety'] as Tier[]).filter((t) => picks[t]);
+      const allySchools = new Set(chosen.map((t) => candidates.find((m) => m.courseId === picks[t]!.courseId)?.schoolId));
+      for (const t of ['reach', 'realistic', 'safety'] as Tier[]) {
+        const pick = picks[t];
+        if (pick) {
+          const m = candidates.find((x) => x.courseId === pick.courseId && x.tier === t);
+          if (m) top[t] = { ...m, reason: pick.reason };
+        } else if (top[t] && allySchools.has(top[t]!.schoolId)) {
+          // Keep three different universities: a rules pick at a university Ally used gives way
+          // to the next best course in that tier, if there is one.
+          const used = new Set([...allySchools, ...(['reach', 'realistic', 'safety'] as Tier[]).filter((x) => x !== t && top[x]).map((x) => top[x]!.schoolId)]);
+          const next = candidates.filter((x) => x.tier === t && !used.has(x.schoolId)).sort(byQuality)[0];
+          if (next) top[t] = next;
+        }
+      }
+    }
+  }
 
   const topIds = new Set(Object.values(top).filter(Boolean).map((m) => m!.courseId));
   const others = [...primary, ...related]
@@ -406,6 +443,8 @@ export async function myCourseMatchesService(user: { id: string }, career: unkno
   const built = await buildMatches(user.id, key, practice != null && Number.isFinite(practice) ? practice : null);
   if (built.error) return built.error;
   const r = built.result!;
+  // Remember the top picks shown, so the student hears if one of them changes.
+  if (practice == null) await noteSuggested(user.id, Object.values(r.top).filter(Boolean).map((m) => m!.courseId));
   const account = await db.user.findUnique({ where: { id: user.id }, select: { payment_plan: true, payment_plan_expires_at: true } });
   const counts = { top: Object.values(r.top).filter(Boolean).length, others: r.others.length };
   if (!paid(account)) {
@@ -434,7 +473,8 @@ export async function myCourseMatchesService(user: { id: string }, career: unkno
 /** The same page on the parent link: read only, nothing saved. */
 export async function parentCourseMatches(userId: string, career: unknown) {
   const key = typeof career === 'string' ? career : '';
-  const built = await buildMatches(userId, key);
+  // The parent link shows what the student saw: Ally's kept picks only, never a new ask.
+  const built = await buildMatches(userId, key, null, { cacheOnly: true });
   if (built.error) return built.error;
   const r = built.result!;
   const account = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
@@ -475,6 +515,7 @@ export type SavedCourse = {
   explanation: string | null;
   ranking: { label: string; source: string } | null;
   yearOneCost: number | null;
+  changedAt?: string | null; // when a university changed this course since the student saved it (22 Dec 2026)
 };
 export type SavedCourses = {
   status: 'noResults' | 'locked' | 'noneSaved' | 'ready';
@@ -511,6 +552,7 @@ export async function savedCoursesFor(userId: string): Promise<SavedCourses> {
   const scored = await scoreCourses(courses, predicted ? null : exams, predicted, '');
   const data = await schoolDataFor([...new Set(courses.map((c) => c.university.id))]);
 
+  const changed = new Map((await changedForStudent(userId).catch(() => [])).map((c) => [c.courseId, c.changedAt]));
   const items: SavedCourse[] = [];
   for (const slot of slots) {
     const course = courses.find((c) => c.id === slot.courseId);
@@ -532,6 +574,7 @@ export async function savedCoursesFor(userId: string): Promise<SavedCourses> {
       explanation: match ? match.explanation : null,
       ranking: rank ? { label: rank.label, source: rank.source } : null,
       yearOneCost: yearOneCost(course),
+      changedAt: changed.get(course.id) || null,
     });
   }
   return { status: items.length ? 'ready' : 'noneSaved', mode, savedCount: items.length, items };

@@ -35,6 +35,7 @@ import { EXAM_FIELDS_SELECT } from '../studentInsights';
 import { checkCourse, courseRequirements, OLEVEL_GRADES } from './admissionRules';
 import { CHANCE_CAP, CHANCE_FLOOR, chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf, TIER_LABELS, type Tier } from './chance';
 import { rankingOf, schoolDataFor } from './admissionDataService';
+import { CHANGE_LABEL, changedForStudent } from '../automation/courseChanges';
 import { getPredicted, predictedExamsFor } from './predictedResults';
 import { hasJamb, loadCoursesByExactTitle, paid, realExams, SCHOOL_TYPE, scoreCourses, yearOneCost } from './courseMatchService';
 import { livePartnerCourses, studentStatus } from '../university/core';
@@ -224,8 +225,12 @@ export async function coursePageService(me: Me, courseId: string) {
     .map((opts) => (opts.length === 1 || opts[0] === 'english' ? quizKey(opts[0]) : ''))
     .filter((s) => JAMB_QUIZ.has(s));
   const quiz = [...new Set(quizSubjects)];
+  // "This course changed" (22 Dec 2026): only for a student who saved it or was suggested it.
+  const changed = (await changedForStudent(me.id, c.id).catch(() => []))[0] || null;
 
   return ok({
+    changedAt: changed ? changed.changedAt : null,
+    changedWhat: changed ? changed.fields.map((f) => CHANGE_LABEL[f] || f) : [],
     course: {
       id: c.id,
       title: c.title,

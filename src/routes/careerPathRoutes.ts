@@ -20,6 +20,7 @@ import { myCourseMatchesService, resultsStatusService, mySavedCoursesService } f
 import { deletePredictedService, myPredictedService, savePredictedService } from '../services/admission/predictedResults';
 import { coursePageService, fundingInterestService, saveCourseService, unsaveCourseService } from '../services/admission/coursePageService';
 import { exploreCoursesService } from '../services/admission/exploreService';
+import { myCourseChangesService, seenCourseChangesService } from '../services/automation/courseChanges';
 // import MessageResponse from '../types/messageResponse';
 interface WetrocloudResponse {
   career_path?: string;
@@ -87,6 +88,9 @@ router.post('/report/feedback/shown', loginRequired, handle((req) => feedbackSho
 router.get('/courses', loginRequired, handle((req) => myCourseMatchesService(me(req), req.query.career, req.query.practice)));
 router.get('/results-status', loginRequired, handle((req) => resultsStatusService(me(req))));
 router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesService(me(req))));
+/* "This course changed" note (22 Dec 2026): courses the student saved or was suggested that changed. */
+router.get('/changes', loginRequired, handle((req) => myCourseChangesService(me(req))));
+router.post('/changes/seen', loginRequired, handle((req) => seenCourseChangesService(me(req))));
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));
 router.post('/predicted', loginRequired, handle((req) => savePredictedService(me(req), req.body || {})));
 router.delete('/predicted', loginRequired, handle((req) => deletePredictedService(me(req))));

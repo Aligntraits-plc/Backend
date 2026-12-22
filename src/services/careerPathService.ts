@@ -788,6 +788,8 @@ async function calculateCareerPathFromMappingServer(
       data: {
         recommendedCareers: recommendationsWithDetails, // ← Frontend gets BEAUTIFUL rich data
         reasoning,
+        // How many answers pointed to each career (top 12), for Ally on reports (22 Dec 2026).
+        careerScores: Object.fromEntries(Object.entries(totalScore).sort((a, b) => b[1] - a[1]).slice(0, 12)),
       },
     };
   } catch (error) {
@@ -1053,7 +1055,7 @@ async function submitAnswersServiceServer(
       careerPathMappingServer
     );
     if (careerResult.ok && personalityResult) {
-      await saveReportFromResult(userId, personalityResult, careerResult, 'survey');
+      await saveReportFromResult(userId, personalityResult, careerResult, 'survey', answers);
     }
     return careerResult;
   } catch (error) {
@@ -1634,7 +1636,7 @@ async function saveSurveyAnswersForUser(
   personality?: PersonalityResult
 ): Promise<WetrocloudResponse> {
   const result = await calculateCareerPathFromMappingServer(userId, answers, careerPathMappingServer);
-  if (result.ok && personality) await saveReportFromResult(userId, personality, result, 'session');
+  if (result.ok && personality) await saveReportFromResult(userId, personality, result, 'session', answers);
   return result;
 }
 
@@ -1649,20 +1651,56 @@ async function submitMySurveyService(userId: string, answers: unknown, personali
   const checked = await checkPersonality(userId, personality);
   if (checked.error) return checked.error as unknown as WetrocloudResponse;
   const result = await calculateCareerPathFromMappingServer(userId, clean, careerPathMappingServer);
-  if (result.ok && checked.result) await saveReportFromResult(userId, checked.result, result, 'survey');
+  if (result.ok && checked.result) await saveReportFromResult(userId, checked.result, result, 'survey', clean);
   return result;
 }
 
 /** Turns the career answers' top careers and the personality scores into a saved report. */
-async function saveReportFromResult(userId: string, personality: PersonalityResult, careerResult: WetrocloudResponse, source: string) {
+async function saveReportFromResult(
+  userId: string,
+  personality: PersonalityResult,
+  careerResult: WetrocloudResponse,
+  source: string,
+  answers: { question: string; answer: string }[] = []
+) {
   try {
     const careers: string[] = ((careerResult as any)?.data?.recommendedCareers || [])
       .map((c: any) => (typeof c === 'string' ? c : c?.career))
       .filter(Boolean);
-    await createReport(userId, personality.scores, personality.strongest, careers, source);
+    const saved = await createReport(userId, personality.scores, personality.strongest, careers, source, {
+      answers,
+      careerScores: (careerResult as any)?.data?.careerScores || {},
+    });
+    // Ally picked different careers: keep the older career record and this reply in step with the report.
+    if (saved.careers.join('|') !== careers.slice(0, 4).join('|')) {
+      const rich = richRecommendationsFor(saved.careers);
+      await prisma.careerResult
+        .update({ where: { userId }, data: { recommendedCareers: saved.careers, richRecommendations: JSON.stringify(rich) } })
+        .catch(() => undefined);
+      if ((careerResult as any)?.data) (careerResult as any).data.recommendedCareers = rich;
+    }
   } catch (e) {
     console.error('[career-report] could not save the report', e);
   }
+}
+
+/** The rich career list the survey reply carries (same shape as calculateCareerPathFromMappingServer). */
+function richRecommendationsFor(careers: string[]) {
+  return careers.map((career, index) => {
+    const detail = (CAREER_PERSONALITY_DATA as any)[career];
+    return {
+      career,
+      matchScore: 98 - index * 4,
+      openness: detail?.openness ?? 0,
+      conscientiousness: detail?.conscientiousness ?? 0,
+      extraversion: detail?.extraversion ?? 0,
+      agreeableness: detail?.agreeableness ?? 0,
+      neuroticism: detail?.neuroticism ?? 0,
+      positiveTraits: detail?.positiveTraits ?? ['Details coming soon'],
+      negativeTraits: detail?.negativeTraits ?? ['Details coming soon'],
+      personalityNarrative: detail?.personalityNarrative ?? 'Full analysis will be available soon.',
+    };
+  });
 }
 
 export {

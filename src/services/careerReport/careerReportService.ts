@@ -19,6 +19,7 @@ import { db } from '../../config/db';
 import { fail, ok } from '../communityRules';
 import { readPersonalityAnswers, scorePersonality, TRAITS, rankTraits, type TraitKey, type TraitScores } from './personality';
 import { careerLabel, writeReport, type ReportWriting } from './reportWriter';
+import { allyReport, fillName } from '../automation/allyReports';
 
 export const RETAKE_DAYS = 7;
 export const FEEDBACK_SCALE = 4;
@@ -143,19 +144,44 @@ export async function checkPersonality(userId: string | null, raw: unknown) {
   return { result: scorePersonality(answers) };
 }
 
-/** Saves a new report from scores and the careers the career questions picked. */
-export async function createReport(userId: string, scores: TraitScores, strongest: TraitKey[], careers: string[], source = 'survey') {
+/**
+  Saves a new report from scores and the careers the career questions picked. When Ally on reports
+  is on (22 Dec 2026), Ally may pick the careers and write the report; the rules fill in whatever
+  Ally doesn't (part off, too slow, or an answer that can't be used). Returns the careers kept.
+*/
+export async function createReport(
+  userId: string,
+  scores: TraitScores,
+  strongest: TraitKey[],
+  careers: string[],
+  source = 'survey',
+  extra: { answers?: { question: string; answer: string }[]; careerScores?: Record<string, number> } = {}
+) {
   await ensureCareerReportTables();
   const user = await db.user.findUnique({ where: { id: userId }, select: { firstname: true } });
+  const firstName = (user?.firstname || '').trim();
   const id = crypto.randomUUID();
   const createdAt = Date.now();
-  const cleanCareers = careers.filter((c) => c && c !== 'Undetermined').slice(0, 4);
-  const writing = writeReport({ firstName: user?.firstname || '', scores, careers: cleanCareers, seed: `${userId}:${createdAt}` });
+  let cleanCareers = careers.filter((c) => c && c !== 'Undetermined').slice(0, 4);
+  const ally = await allyReport({ scores, answers: extra.answers || [], ruleCareers: cleanCareers, careerScores: extra.careerScores || {} }).catch(() => null);
+  if (ally?.careers) cleanCareers = ally.careers.map((c) => c.key);
+  const writing: ReportWriting & { by?: { report: boolean; careers: boolean } } = writeReport({ firstName, scores, careers: cleanCareers, seed: `${userId}:${createdAt}` });
+  if (ally?.careers) {
+    const reasons = new Map(ally.careers.map((c) => [c.key, c.reason]));
+    writing.careers = writing.careers.map((c) => ({ ...c, reason: fillName(reasons.get(c.key) || c.reason, firstName) }));
+  }
+  if (ally?.writing) {
+    writing.heroLine = fillName(ally.writing.heroLine, firstName);
+    writing.who = [fillName(ally.writing.who[0], firstName), fillName(ally.writing.who[1], firstName)];
+    writing.strengths = ally.writing.strengths.map((x) => fillName(x, firstName));
+    writing.growth = ally.writing.growth.map((x) => fillName(x, firstName));
+  }
+  if (ally) writing.by = { report: !!ally.writing, careers: !!ally.careers };
   await db.$executeRawUnsafe(
     `INSERT INTO "career_reports" ("id","userId","createdAt","scores","strongest","careers","writing","source") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     id, userId, createdAt, JSON.stringify(scores), strongest.join(','), JSON.stringify(cleanCareers), JSON.stringify(writing), source
   );
-  return id;
+  return { id, careers: cleanCareers };
 }
 
 /* ----------------------------- Student endpoints ----------------------------- */

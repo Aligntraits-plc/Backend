@@ -1,4 +1,5 @@
 // services/admissionService.ts
+import { changedFields, recordCourseChange } from './automation/courseChanges';
 import { Prisma, $Enums } from '@prisma/client';
 import { DefaultArgs } from '@prisma/client/runtime/library';
 import { db } from '../config/db';
@@ -502,6 +503,8 @@ export const updateCourseAdmissionService = async ({
         jambCutOffMark: jambCutOffMark ?? existingCourse.jambCutOffMark,
       },
     });
+    // Students who saved or were suggested this course hear that it changed (22 Dec 2026).
+    await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin');
 
     if (userId) {
       const user = await db.user.findUnique({ where: { id: userId } });
@@ -937,6 +940,7 @@ export const updateBulkCourseAdmissionsService = async (
               120000,
               `Timeout updating course with ID "${admission.id}"`
             );
+            await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, { ...existingCourse, ...updateData } as any), 'admin');
             return { id: updatedCourse.id, title: updatedCourse.title };
           } catch (error: any) {
             return {

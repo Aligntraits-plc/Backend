@@ -4,6 +4,8 @@ import { sendNotice, siteUrl } from '../rolesMail';
 import { ALLY_ID, ensureAlly, postAsAlly, removeAllyMessage } from './ally';
 import { removeAllyTeamMessage } from './allyTeam';
 import { ALLY_RULES, askClaude, askJson } from './claude';
+import { dataCheck } from './dataCheck';
+import { allyReports } from './allyReports';
 import { createDraft, DraftRow, FeatureKey, getSettings, getState, isOptedOut, listDrafts, noteRun, patchState, Run, skip } from './store';
 
 /*
@@ -80,100 +82,7 @@ async function publicChannels() {
   return db.communityChannel.findMany({ where: { archived: false, partnerSchoolId: null }, orderBy: { position: 'asc' } });
 }
 
-/* ----------------------------- 1. Course and school data check ----------------------------- */
-
-const FIELD_LABEL: Record<string, string> = { price: 'Tuition', acceptanceFee: 'Acceptance fee', jambCutOffMark: 'Cut off mark' };
-const SCHOOLS_PER_RUN = Math.max(1, Number(process.env.AUTOMATE_SCHOOLS_PER_RUN || 20));
-
-const dataCheck: FeatureDef = {
-  key: 'dataCheck',
-  label: 'Course and school data check',
-  cron: '0 3 * * 1',
-  when: 'Weekly, Monday 3:00 a.m.',
-  what: "Reads each university's official website and lists changed tuition, acceptance fees and cut off marks for you to approve.",
-  whenOff: 'Update courses by hand in Schools and courses',
-  drafts: true,
-  hasDefault: false,
-  editable: ['newValue'],
-  async run(ctx) {
-    const state = await getState();
-    const checked: Record<string, string> = state.schoolChecked || {};
-    const schools = await db.school.findMany({
-      select: { id: true, name: true, websiteUrl: true, courses: { select: { id: true, title: true, price: true, currency: true, acceptanceFee: true, jambCutOffMark: true }, take: 80 } },
-    });
-    const due = schools
-      .filter((s) => hostOf(s.websiteUrl) && s.courses.length)
-      .sort((a, b) => (checked[a.id] || '').localeCompare(checked[b.id] || ''))
-      .slice(0, SCHOOLS_PER_RUN);
-    const waiting = await pendingTitles('dataCheck');
-    ctx.run.found = 0;
-    if (!due.length) noteRun(ctx.run, 'No school has both a website and courses');
-    for (const school of due) {
-      const domain = hostOf(school.websiteUrl) as string;
-      const list = school.courses.map((c) => ({
-        courseId: c.id,
-        title: c.title,
-        tuition: c.currency === 'NGN' ? c.price : null,
-        acceptanceFee: c.currency === 'NGN' ? c.acceptanceFee : null,
-        cutOffMark: c.jambCutOffMark || null,
-      }));
-      const parsed = await askJson<{ changes?: any[] }>({
-        run: ctx.run,
-        system: 'You check Nigerian university admission data against the university\'s own website. You only report what the official site states, word for word.',
-        prompt: `University: ${school.name} (official site: ${domain}).
-Our current figures for its courses (naira, for the 100 level year):
-${JSON.stringify(list)}
-
-Search ${domain} for its current (2026/2027) school fees and departmental cut off marks. Report only figures that the official site states clearly and that differ from ours. Ignore anything you are not sure of. Use {"changes":[]} when nothing differs.`,
-        maxTokens: 1500,
-        webSearch: { allowedDomains: [domain], maxUses: 3 },
-      }, '{"changes":[{"courseId":"...","field":"price"|"acceptanceFee"|"jambCutOffMark","newValue":number,"sourceUrl":"https://...","quote":"exact words from the page"}]}');
-      checked[school.id] = new Date().toISOString();
-      ctx.run.found! += parsed?.changes?.length || 0;
-      for (const ch of parsed?.changes || []) {
-        const course = school.courses.find((c) => c.id === ch?.courseId);
-        const field = String(ch?.field || '');
-        const value = Number(ch?.newValue);
-        if (!course || !FIELD_LABEL[field] || !Number.isFinite(value)) { skip(ctx.run, 'not matched to one of our courses'); continue; }
-        if (field !== 'jambCutOffMark' && course.currency !== 'NGN') { skip(ctx.run, 'not in naira'); continue; }
-        if (field === 'jambCutOffMark' ? value < 100 || value > 400 : value < 1000 || value > 50_000_000) { skip(ctx.run, 'number out of range'); continue; }
-        const old = Number((course as any)[field] || 0);
-        if (old === value) { skip(ctx.run, 'same as ours'); continue; }
-        if (!onDomains(ch?.sourceUrl, [domain, 'jamb.gov.ng'])) { skip(ctx.run, "not on the university's own site"); continue; }
-        const quote = str(ch?.quote, 600);
-        if (!quote) { skip(ctx.run, 'no quote from the page'); continue; }
-        if (waiting.some((w) => w.payload?.courseId === course.id && w.payload?.field === field)) { skip(ctx.run, 'already waiting for review'); continue; }
-        const savers = await db.shortlistItem.count({ where: { courseId: course.id } }).catch(() => 0);
-        const fmt = (n: number) => (field === 'jambCutOffMark' ? String(n) : `₦${n.toLocaleString('en-NG')}`);
-        await ctx.addDraft({
-          feature: 'dataCheck',
-          title: `${course.title}, ${school.name}: ${FIELD_LABEL[field].toLowerCase()} changed`,
-          detail: `${FIELD_LABEL[field]}: ${fmt(old)} in AlignTraits, ${fmt(value)} on the official page. ${savers} ${savers === 1 ? 'student has' : 'students have'} saved this course.`,
-          payload: { courseId: course.id, courseTitle: course.title, schoolName: school.name, field, oldValue: old, newValue: value, savers },
-          sourceUrl: String(ch.sourceUrl),
-          sourceQuote: quote,
-        });
-      }
-      await patchState({ schoolChecked: checked });
-    }
-  },
-  async apply(d) {
-    const p = d.payload;
-    const course = await db.course.findUnique({ where: { id: p.courseId } });
-    if (!course) throw new Error('The course no longer exists.');
-    const value = Number(p.newValue);
-    if (!Number.isFinite(value)) throw new Error('The new value is not a number.');
-    const before = Number((course as any)[p.field] || 0);
-    await db.course.update({ where: { id: p.courseId }, data: { [p.field]: value } as any });
-    return { before, after: value };
-  },
-  async undo(d) {
-    const course = await db.course.findUnique({ where: { id: d.payload.courseId } });
-    if (!course) return;
-    if (Number((course as any)[d.payload.field]) !== Number(d.applied?.after)) throw new Error('The course has changed again since, so it was not undone.');
-    await db.course.update({ where: { id: d.payload.courseId }, data: { [d.payload.field]: Number(d.applied?.before) } as any });
-  },
-};
+/* 1. Course and university data check: see dataCheck.ts */
 
 /* ----------------------------- 2. Key dates ----------------------------- */
 
@@ -846,6 +755,6 @@ const allyTeam: FeatureDef = {
   },
 };
 
-export const FEATURES: FeatureDef[] = [dataCheck, keyDates, news, digest, unanswered, scholarships, allyChannels, parentWeekly, practiceCheck, allyTeam];
+export const FEATURES: FeatureDef[] = [dataCheck, keyDates, news, digest, unanswered, scholarships, allyChannels, parentWeekly, practiceCheck, allyTeam, allyReports];
 export const featureOf = (k: string) => FEATURES.find((f) => f.key === k);
 

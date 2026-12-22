@@ -4,6 +4,8 @@ import { fail, ok } from '../communityRules';
 import { ensureAlly } from './ally';
 import { AutomationStopped, hasApiKey, MODEL } from './claude';
 import { FEATURES, featureOf } from './features';
+import { checkSchoolsNow, dataCheckInfo } from './dataCheck';
+import { allyReportsInfo } from './allyReports';
 import {
   createDraft,
   DraftRow,
@@ -38,6 +40,31 @@ const adminName = (a: Admin | null) => (a ? `${a.firstname || ''} ${a.lastname ?
 
 const running = new Set<FeatureKey>();
 
+/** Checks the named universities now, as a data check run (after a new university is approved). */
+export async function runSchoolsNow(schoolIds: string[]) {
+  const s = await getSettings();
+  if (!s.enabled) return;
+  const run = await startRun('dataCheck', true, 'claude');
+  try {
+    await checkSchoolsNow(
+      {
+        run,
+        mode: 'claude',
+        manual: true,
+        addDraft: async (d) => {
+          const id = await createDraft(d);
+          run.items++;
+          return id;
+        },
+      },
+      schoolIds,
+    );
+    await finishRun(run, 'done');
+  } catch (e: any) {
+    await finishRun(run, e instanceof AutomationStopped ? 'stopped' : 'failed', String(e?.message || e));
+  }
+}
+
 /** Runs one feature now. Scheduled runs skip a switched off feature; "Run now" works when it is on or off. */
 export async function runFeature(key: FeatureKey, manual = false): Promise<{ ran: boolean; reason?: string; runId?: string }> {
   const f = featureOf(key);
@@ -58,7 +85,8 @@ export async function runFeature(key: FeatureKey, manual = false): Promise<{ ran
         const id = await createDraft(d);
         run.items++;
         const now = await getSettings();
-        if (now.features[key]?.auto) await approveDraft(id, null).catch((e) => console.error('Auto approve failed:', e));
+        // Some drafts always need a person (data check requirements, cut-offs, new courses and universities).
+        if (now.features[key]?.auto && !d.payload?.needsPerson) await approveDraft(id, null).catch((e) => console.error('Auto approve failed:', e));
         return id;
       },
     });
@@ -174,18 +202,31 @@ const presentDraft = (d: DraftRow) => ({
   createdAt: d.createdAt,
 });
 
-export async function adminDraftsService(query: { view?: unknown; feature?: unknown }) {
+const DATA_KINDS = ['change', 'newCourse', 'newSchool', 'ranking'];
+export async function adminDraftsService(query: { view?: unknown; feature?: unknown; kind?: unknown }) {
+  await ensureAutomationTables();
   const view = query.view === 'auto' ? 'auto' : 'pending';
   const feature = typeof query.feature === 'string' && (FEATURE_KEYS as readonly string[]).includes(query.feature) ? query.feature : undefined;
-  const rows =
+  // Data check drafts can be filtered by kind (22 Dec 2026): course data, new courses, new universities, rankings.
+  const kind = feature === 'dataCheck' && typeof query.kind === 'string' && DATA_KINDS.includes(query.kind) ? query.kind : undefined;
+  let rows =
     view === 'auto'
-      ? await listDrafts({ status: ['auto', 'approved', 'undone'], feature, since: new Date(Date.now() - 30 * 86400000) }, 300)
-      : await listDrafts({ status: ['pending'], feature }, 300);
-  const pending = await listDrafts({ status: ['pending'] }, 500);
+      ? await listDrafts({ status: ['auto', 'approved', 'undone'], feature, since: new Date(Date.now() - 30 * 86400000) }, 500)
+      : await listDrafts({ status: ['pending'], feature }, kind ? 3000 : 300);
+  if (kind) rows = rows.filter((d) => ((d.payload as any)?.kind || 'change') === kind).slice(0, 300);
+  // Counted in the database, so a busy data check round never hides drafts from the counts.
+  const grouped = (await db.$queryRawUnsafe(
+    `SELECT "feature", COALESCE("payload"->>'kind', 'change') AS "kind", COUNT(*)::int AS n FROM "automation_drafts" WHERE "status" = 'pending' GROUP BY 1, 2`,
+  )) as { feature: string; kind: string; n: number }[];
   const counts: Record<string, number> = {};
-  for (const p of pending) counts[p.feature] = (counts[p.feature] || 0) + 1;
+  const kinds: Record<string, number> = {};
+  for (const g of grouped) {
+    counts[g.feature] = (counts[g.feature] || 0) + Number(g.n);
+    if (g.feature === 'dataCheck') kinds[g.kind] = (kinds[g.kind] || 0) + Number(g.n);
+  }
+  const total = grouped.reduce((n, g) => n + Number(g.n), 0);
   const autoCount = (await listDrafts({ status: ['auto'], since: new Date(Date.now() - 30 * 86400000) }, 500)).length;
-  return ok({ view, drafts: rows.map(presentDraft), counts, total: pending.length, autoCount });
+  return ok({ view, drafts: rows.map(presentDraft), counts, kinds, total, autoCount });
 }
 
 /* ----------------------------- The Automate page ----------------------------- */
@@ -205,10 +246,12 @@ export async function adminAutomationService() {
   )) as { feature: string; status: string; error: string | null; startedAt: Date; mode: string; items: number; note: string | null }[];
   const monthDrafts = await listDrafts({ since: from }, 500);
   const pending = await listDrafts({ status: ['pending'] }, 500);
+  const waitingCount = Number(((await db.$queryRawUnsafe(`SELECT COUNT(*)::int AS n FROM "automation_drafts" WHERE "status" = 'pending'`)) as { n: number }[])[0]?.n || 0);
   const approved = monthDrafts.filter((d) => d.status === 'approved' || d.status === 'auto').length;
   const rejected = monthDrafts.filter((d) => d.status === 'rejected').length;
   const oldest = pending.reduce<Date | null>((o, d) => (!o || d.createdAt < o ? d.createdAt : o), null);
-  const totalRuns = runs.reduce((n, r) => n + r.runs, 0);
+  const totalRuns = runs.filter((r) => r.feature !== 'allyReports').reduce((n, r) => n + r.runs, 0);
+  const [roundInfo, reportsInfo] = await Promise.all([dataCheckInfo().catch(() => null), allyReportsInfo(from).catch(() => null)]);
   const parentEmails = runs.find((r) => r.feature === 'parentWeekly')?.items || 0;
 
   return ok({
@@ -228,7 +271,7 @@ export async function adminAutomationService() {
       drafts: monthDrafts.length,
       approved,
       rejected,
-      waiting: pending.length,
+      waiting: waitingCount,
       oldestWaiting: oldest,
       parentEmails,
       approvalRate: approved + rejected ? approved / (approved + rejected) : null,
@@ -264,6 +307,8 @@ export async function adminAutomationService() {
             : {}),
         },
         lastRun: last ? { at: last.startedAt, status: last.status, error: last.error, mode: last.mode, items: last.items, note: last.note ?? null } : null,
+        ...(f.key === 'dataCheck' && roundInfo ? { round: roundInfo } : {}),
+        ...(f.key === 'allyReports' && reportsInfo ? { reports: reportsInfo, parts: reportsInfo.parts } : {}),
         waiting: pending.filter((d) => d.feature === f.key).length,
       };
     }),
@@ -290,9 +335,17 @@ export async function updateAutomationService(admin: Admin, body: Record<string,
     for (const [k, v] of Object.entries(body.features as Record<string, any>)) {
       if (!(FEATURE_KEYS as readonly string[]).includes(k) || !v || typeof v !== 'object') return fail(400, 'Unknown feature.');
       const cur = next.features[k as FeatureKey];
+      const parts = { ...(cur.parts || {}) };
+      if (v.parts && typeof v.parts === 'object') {
+        for (const [pk, pv] of Object.entries(v.parts as Record<string, unknown>)) {
+          if (k !== 'allyReports' || !['report', 'careers', 'courses'].includes(pk) || typeof pv !== 'boolean') return fail(400, 'Unknown switch.');
+          parts[pk] = pv;
+        }
+      }
       next.features[k as FeatureKey] = {
         on: typeof v.on === 'boolean' ? v.on : cur.on,
         auto: typeof v.auto === 'boolean' ? v.auto : cur.auto,
+        ...(Object.keys(parts).length ? { parts } : {}),
       };
     }
   }
