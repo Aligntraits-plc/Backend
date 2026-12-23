@@ -5,6 +5,10 @@ import { NextFunction, Request, Response } from 'express';
   flooded or used to test thousands of emails. It counts in memory, per server, which is
   enough for one Railway instance. Each route gets its own counter.
 
+  Many students on one mobile network or in one school lab share an address, so limits here are
+  high (23 Dec 2026). Sign in and email codes are also limited per email, which is what protects
+  an account.
+
     router.post('/lookup', rateLimit({ max: 20, minutes: 10 }), handler)
 */
 export function rateLimit({ max, minutes, message }: { max: number; minutes: number; message?: string }) {

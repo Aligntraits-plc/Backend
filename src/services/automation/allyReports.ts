@@ -17,7 +17,7 @@
   Each answer is kept: a report is written once (career_reports), and course picks are kept per
   student, career and set of candidate courses (ally_course_picks), so the page, the parent link
   and the printout always match. When Automate or this feature is off, the credit or budget runs
-  out, or Ally takes longer than 8 seconds, the rules decide, and that decision is kept too.
+  out, or Ally takes too long (20 seconds for a report, 12 for picks), the rules decide, and that decision is kept too.
 
   Students see no AI label (Tosin, 22 Dec 2026).
 */
@@ -29,7 +29,9 @@ import { ALLY_RULES, askJson, hasApiKey } from './claude';
 import { finishRun, getSettings, startRun } from './store';
 import type { FeatureDef } from './features';
 
-export const ALLY_TIMEOUT_MS = Math.max(1000, Number(process.env.ALLY_REPORT_TIMEOUT_MS || 8000));
+/* 23 Dec 2026: was 8 seconds for both. 3 of the first 4 answers were cut off or late. */
+export const ALLY_TIMEOUT_MS = Math.max(1000, Number(process.env.ALLY_REPORT_TIMEOUT_MS || 20000));
+export const ALLY_PICKS_TIMEOUT_MS = Math.min(ALLY_TIMEOUT_MS, 12000);
 export type ReportPart = 'report' | 'careers' | 'courses';
 export const REPORT_PARTS: ReportPart[] = ['report', 'careers', 'courses'];
 
@@ -60,7 +62,7 @@ const clip = (v: unknown, min: number, max: number) => {
   return s.length >= min ? s.slice(0, max) : '';
 };
 
-export type AllyReport = { careers?: { key: string; reason: string }[]; writing?: Pick<ReportWriting, 'heroLine' | 'who' | 'strengths' | 'growth'> };
+export type AllyReport = { careers?: { key: string; reason: string }[]; writing?: Partial<Pick<ReportWriting, 'heroLine' | 'who' | 'strengths' | 'growth'>> };
 
 /**
   Asks Ally for the parts that are on. Returns null when nothing is on, or Ally failed or was slow
@@ -117,7 +119,7 @@ Career survey answers: ${JSON.stringify(input.answers.slice(0, 40))}
 Careers AlignTraits has courses for: ${JSON.stringify(candidates)}
 
 ${tasks.join('\n')}`,
-          maxTokens: 1600,
+          maxTokens: 4000,
         },
         '{"careers":[{"key":"...","reason":"..."}],"heroLine":"...","who":["...","..."],"strengths":["...","...","..."],"growth":["...","...","..."]}',
       ),
@@ -130,14 +132,24 @@ ${tasks.join('\n')}`,
         .map((c: any) => ({ key: String(c?.key || ''), reason: clip(c?.reason, 10, 200) }))
         .filter((c: { key: string; reason: string }) => allowed.includes(c.key) && c.reason && !seen.has(c.key) && (seen.add(c.key), true))
         .slice(0, 4);
-      if (picks.length === 4) out.careers = picks;
+      // Ally's usable picks come first; the rules fill any place left, with their own reason.
+      if (picks.length) {
+        const rest = [...input.ruleCareers, ...candidates.map((c) => c.key)].filter((k) => allowed.includes(k) && !seen.has(k) && (seen.add(k), true));
+        out.careers = [...picks, ...rest.map((key) => ({ key, reason: '' }))].slice(0, 4);
+      }
     }
     if (doReport) {
-      const who = Array.isArray(parsed?.who) ? parsed.who.map((p: unknown) => clip(p, 150, 1200)) : [];
+      const who = Array.isArray(parsed?.who) ? parsed.who.map((p: unknown) => clip(p, 80, 1200)) : [];
       const strengths = (Array.isArray(parsed?.strengths) ? parsed.strengths : []).map((x: unknown) => clip(x, 10, 220)).filter(Boolean).slice(0, 3);
       const growth = (Array.isArray(parsed?.growth) ? parsed.growth : []).map((x: unknown) => clip(x, 10, 220)).filter(Boolean).slice(0, 3);
       const heroLine = clip(parsed?.heroLine, 10, 180);
-      if (heroLine && who.length === 2 && who[0] && who[1] && strengths.length === 3 && growth.length === 3) out.writing = { heroLine, who: [who[0], who[1]], strengths, growth };
+      // Keep every part that is usable; the rules write only the parts that are not.
+      const writing: NonNullable<AllyReport['writing']> = {};
+      if (heroLine) writing.heroLine = heroLine;
+      if (who[0] && who[1]) writing.who = [who[0], who[1]];
+      if (strengths.length === 3) writing.strengths = strengths;
+      if (growth.length === 3) writing.growth = growth;
+      if (Object.keys(writing).length) out.writing = writing;
     }
     run.items = (out.careers ? 1 : 0) + (out.writing ? 1 : 0);
     await finishRun(run, run.items ? 'done' : 'failed', run.items ? undefined : "Ally's answer could not be used, so the rules wrote the report");
@@ -227,11 +239,11 @@ Reach: ${JSON.stringify(list('reach'))}
 Realistic match: ${JSON.stringify(list('realistic'))}
 Safety net: ${JSON.stringify(list('safety'))}
 Use null for a tier with an empty list.`,
-          maxTokens: 700,
+          maxTokens: 1500,
         },
         '{"reach":{"id":"...","reason":"..."}|null,"realistic":{"id":"...","reason":"..."}|null,"safety":{"id":"...","reason":"..."}|null}',
       ),
-      ALLY_TIMEOUT_MS,
+      ALLY_PICKS_TIMEOUT_MS,
     );
     const out: CoursePicks = {};
     const usedSchools = new Set<string>();
@@ -248,7 +260,7 @@ Use null for a tier with an empty list.`,
     run.items = Object.keys(out).length;
     await finishRun(run, picks ? 'done' : 'failed', picks ? undefined : "Ally's picks could not be used, so the rules picked");
   } catch (e: any) {
-    await finishRun(run, 'failed', e instanceof TooSlow ? `Ally took longer than ${ALLY_TIMEOUT_MS / 1000} seconds, so the rules picked` : String(e?.message || e)).catch(() => undefined);
+    await finishRun(run, 'failed', e instanceof TooSlow ? `Ally took longer than ${ALLY_PICKS_TIMEOUT_MS / 1000} seconds, so the rules picked` : String(e?.message || e)).catch(() => undefined);
   }
   // Keep the decision either way, so the page, the parent link and the printout match.
   await db

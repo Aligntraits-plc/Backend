@@ -167,7 +167,9 @@ export const getAllSchoolsService = async () => {
   });
 };
 
-export const getSchoolByIdService = async (id: string) => {
+export const getSchoolByIdService = async (id: string, staff = false) => {
+  // Visitors get the public course fields only (23 Dec 2026).
+  if (!staff) return db.school.findUnique({ where: { id }, include: { courses: { select: PUBLIC_COURSE } } });
   return db.school.findUnique({ where: { id }, include: { courses: true } });
 };
 //
@@ -548,7 +550,7 @@ export const searchSchoolsService = async (
       ...(country && { country: { contains: country, mode: 'insensitive' } }),
       ...(region && { region: { contains: region, mode: 'insensitive' } }),
     },
-    include: { courses: true },
+    include: { courses: { select: PUBLIC_COURSE } },
   });
 };
 
@@ -803,8 +805,28 @@ export const getCourseByIdService = async (id: string) => {
   }
 };
 
-export const getAllCoursesService = async () => {
+/*
+  What visitors may read about a course (23 Dec 2026): everything the search page shows, and none
+  of the admission requirements, cut-offs or admin rules, which used to go out with every course.
+*/
+export const PUBLIC_COURSE = {
+  id: true, title: true, image: true, schoolId: true, scholarship: true, scholarshipInformation: true, duration: true,
+  durationPeriod: true, programLevel: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true,
+  objectives: true, courseWebsiteUrl: true, loanInformation: true, ratings: true, categoryId: true, createdAt: true, updatedAt: true,
+} as const;
+/* The search page's list: just what a card shows. The details are read when a course is opened. */
+const SHORT_COURSE = {
+  id: true, title: true, image: true, schoolId: true, scholarship: true, programLevel: true, acceptanceFee: true,
+  acceptanceFeeCurrency: true, objectives: true, categoryId: true, createdAt: true, updatedAt: true,
+} as const;
+
+export const getAllCoursesService = async (opts: { staff?: boolean; short?: boolean } = {}) => {
   try {
+    if (opts.short) {
+      const list = await db.course.findMany({ select: { ...SHORT_COURSE, university: { select: { name: true, country: true, region: true, logo: true } } } });
+      return list.map((c) => ({ ...c, objectives: c.objectives ? c.objectives.slice(0, 100) : c.objectives }));
+    }
+    if (!opts.staff) return await db.course.findMany({ select: { ...PUBLIC_COURSE, university: true } });
     const courses = await db.course.findMany({
       include: {
         university: true, // Assuming 'university' is a typo and should be 'school'
@@ -818,9 +840,11 @@ export const getAllCoursesService = async () => {
 
 export const getAllHistoryService = async () => {
   try {
+    // Only the names shown in the table (23 Dec 2026): it used to send the whole account, with the
+    // password hash.
     const courses = await db.actionHistory.findMany({
       include: {
-        user: true,
+        user: { select: { firstname: true, lastname: true, username: true } },
       },
     });
     return courses;

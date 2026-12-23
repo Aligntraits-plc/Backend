@@ -9,7 +9,7 @@ import {
   cancelUserSubscription,
   getUserCards,
   removeCard,
-  handleChargeFailed,
+  checkAccessPayment,
   addCardToSubscription,
   addDirectDebitToSubscription,
   verifyDirectDebitService,
@@ -114,7 +114,6 @@ export const initMonthlySubscription = async (
 };
 
 // This function handles Paystack webhook verification and processes subscription payment events
-//  and retries failed charges with another card by calling handleChargeFailed
 // this function works
 // export const verifyWebhook = async (
 //   req: Request,
@@ -207,14 +206,20 @@ export const verifyWebhook = async (
         event.event
       );
 
-      if (event.event === 'charge.failed') {
-        await handleChargeFailed(event.data.reference);
-      }
-
       return res.status(result.status).json(result);
     }
 
     res.status(200).json({ ok: true, message: 'Webhook received' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** What happened to a payment, for the page Paystack sends people back to (23 Dec 2026). */
+export const checkPayment = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await checkAccessPayment(req.body?.reference);
+    res.status(result.status).json(result);
   } catch (error) {
     next(error);
   }

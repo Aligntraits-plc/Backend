@@ -1,5 +1,6 @@
 import express from 'express';
 import {
+  optionalLogin,
   adminContCrtorLoginRequired,
   adminLoginRequired,
 } from '../middlewares/auth';
@@ -20,6 +21,8 @@ import {
 } from '../controllers/schoolController';
 import multer from 'multer';
 import MessageResponse from '../types/messageResponse';
+
+import { rateLimit } from '../middlewares/rateLimit';
 
 const router = express.Router();
 
@@ -44,13 +47,13 @@ router.post<{}, MessageResponse>(
 
 // school
 router.get('/get/all', getAllSchoolsController);
-router.get('/get/:id', getSchoolByIdController);
+router.get('/get/:id', optionalLogin, getSchoolByIdController);
 
 // get a single course by ID
 router.get('/course/:id', getCourseByIdController); // Add this route
 
 // get all courses
-router.get('/courses', getAllCoursesController); // Add this route
+router.get('/courses', rateLimit({ max: 120, minutes: 10 }), optionalLogin, getAllCoursesController); // ?short=1 for the search page
 
 // update course
 router.patch(

@@ -10,7 +10,7 @@ import {
 } from '../controllers/userController';
 import MessageResponse from '../types/messageResponse';
 import { rateLimit } from '../middlewares/rateLimit';
-import { upload } from '../services/uploadServices';
+import { imageUpload } from '../middlewares/uploads';
 
 const router = express.Router();
 
@@ -20,7 +20,7 @@ router.get<{}, MessageResponse>('/activity', loginRequired, getUserActivity);
 
 // For visitors: does this email have an account? Yes or no, nothing else.
 // Limited per address so nobody can test long lists of emails.
-router.post<{}, MessageResponse>('/lookup', rateLimit({ max: 20, minutes: 10 }), lookupAccount);
+router.post<{}, MessageResponse>('/lookup', rateLimit({ max: 100, minutes: 10 }), lookupAccount);
 
 // The old GET /users/email/:email lookup was removed (2 Dec 2026): the site uses /lookup.
 
@@ -29,7 +29,7 @@ router.patch<{}, MessageResponse>('/', loginRequired, updateUserProfile);
 router.patch<{}, MessageResponse>(
   '/picture',
   loginRequired,
-  upload.single('profile'),
+  imageUpload('profile'), // images only, up to 5 MB (23 Dec 2026)
   uploadUserPicture
 );
 

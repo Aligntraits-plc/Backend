@@ -43,7 +43,7 @@ router.post('/answers', (_req, res) => {
 // password must sign in first (see submitAnswersServiceServer).
 router.post<{}, WetrocloudResponse>(
   '/answers/server',
-  rateLimit({ max: 10, minutes: 60, message: 'Too many surveys from this device. Please try again later.' }),
+  rateLimit({ max: 60, minutes: 60, message: 'Too many surveys from this device. Please try again later.' }),
   submitServerCareerAnswers
 );
 

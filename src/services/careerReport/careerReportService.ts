@@ -204,10 +204,11 @@ export async function createReport(
     writing.careers = writing.careers.map((c) => ({ ...c, reason: fillName(reasons.get(c.key) || c.reason, firstName) }));
   }
   if (ally?.writing) {
-    writing.heroLine = fillName(ally.writing.heroLine, firstName);
-    writing.who = [fillName(ally.writing.who[0], firstName), fillName(ally.writing.who[1], firstName)];
-    writing.strengths = ally.writing.strengths.map((x) => fillName(x, firstName));
-    writing.growth = ally.writing.growth.map((x) => fillName(x, firstName));
+    const w = ally.writing;
+    if (w.heroLine) writing.heroLine = fillName(w.heroLine, firstName);
+    if (w.who) writing.who = [fillName(w.who[0], firstName), fillName(w.who[1], firstName)];
+    if (w.strengths) writing.strengths = w.strengths.map((x) => fillName(x, firstName));
+    if (w.growth) writing.growth = w.growth.map((x) => fillName(x, firstName));
   }
   if (ally) writing.by = { report: !!ally.writing, careers: !!ally.careers };
   await db.$executeRawUnsafe(

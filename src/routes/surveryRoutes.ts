@@ -1,43 +1,14 @@
 import express from 'express';
-import {
-  createAnswerOption,
-  getAnswerOptions,
-  createUserResponse,
-  getUserResponses,
-  createQuestion,
-  getQuestions,
-} from '../controllers/surveyController';
-import MessageResponse from '../types/messageResponse';
-import { loginRequired } from '../middlewares/auth';
 
+/*
+  Switched off (23 Dec 2026): the first version of the survey. The website has not used these
+  addresses for a long time, and any signed in student could read every stored answer and add
+  questions. Surveys now go to /career/survey and /survey-sessions.
+*/
 const router = express.Router();
 
-// AnswerOption routes
-router.post<{}, MessageResponse>(
-  '/answer-options',
-  loginRequired,
-  createAnswerOption
-);
-router.get<{}, MessageResponse>(
-  '/answer-options',
-  loginRequired,
-  getAnswerOptions
-);
-
-// UserResponse routes
-router.post<{}, MessageResponse>(
-  '/user-responses',
-  loginRequired,
-  createUserResponse
-);
-router.get<{}, MessageResponse>(
-  '/user-responses',
-  loginRequired,
-  getUserResponses
-);
-
-// Question routes
-router.post<{}, MessageResponse>('/questions', loginRequired, createQuestion);
-router.get<{}, MessageResponse>('/questions', loginRequired, getQuestions);
+router.use((_req, res) => {
+  res.status(410).json({ ok: false, message: 'This address is no longer used.' });
+});
 
 export default router;

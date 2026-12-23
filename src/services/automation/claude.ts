@@ -142,19 +142,31 @@ export async function askClaude(a: Ask): Promise<string> {
   let text = '';
   let answer = '';
   // Searches add page text to the reply's input, and Claude writes more around them, so give it room.
-  const maxTokens = a.webSearch ? Math.max(a.maxTokens ?? 1500, 4000) : a.maxTokens ?? 1500;
+  // 23 Dec 2026: Haiku 5.5 thinks before it answers unless told not to, and that thinking counts
+  // towards max_tokens. Short limits (200 to 1,600) were used up before the answer was written, so
+  // answers without web search now run with thinking off and at least 1,000 tokens. Web searches
+  // keep thinking and get room for it. Only what is written is paid for, not the limit.
+  const maxTokens = a.webSearch ? Math.max(a.maxTokens ?? 1500, 8000) : Math.max(a.maxTokens ?? 1500, 1000);
+  let thinkingOff = !a.webSearch;
   // A long web search can pause a turn; continue it up to 3 times.
   for (let round = 0; round < 4; round++) {
-    const res = await fetcher(API_URL, {
+    const send = () => fetcher(API_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'x-api-key': process.env.ANTHROPIC_API_KEY as string,
         'anthropic-version': '2023-06-01',
       },
-      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system: a.system, messages, ...(tools ? { tools } : {}) }),
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, system: a.system, messages, ...(tools ? { tools } : {}), ...(thinkingOff ? { thinking: { type: 'disabled' } } : {}) }),
     });
-    const body = await res.json().catch(() => ({}));
+    let res = await send();
+    let body = await res.json().catch(() => ({}));
+    // Another model in AUTOMATE_MODEL may not allow thinking to be turned off: ask again without it.
+    if (res.status === 400 && thinkingOff && /thinking/i.test(String(body?.error?.message || ''))) {
+      thinkingOff = false;
+      res = await send();
+      body = await res.json().catch(() => ({}));
+    }
     if (res.status !== 200) {
       const message = String(body?.error?.message || '');
       if (/credit balance is too low/i.test(message)) {

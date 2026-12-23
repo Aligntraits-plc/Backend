@@ -59,7 +59,7 @@ router.get<{}, MessageResponse>(
 router.post<{}, MessageResponse>(
   '/verify-email-code',
   preventLoggedUser,
-  rateLimit({ max: 30, minutes: 10 }),
+  rateLimit({ max: 200, minutes: 10 }),
   authController.verifyEmailCode
 );
 
@@ -67,7 +67,7 @@ router.post<{}, MessageResponse>(
 router.post<{}, MessageResponse>(
   '/resend-email-code',
   preventLoggedUser,
-  rateLimit({ max: 20, minutes: 10 }),
+  rateLimit({ max: 100, minutes: 10 }),
   authController.resendEmailCode
 );
 

@@ -17,6 +17,7 @@ import {
   getAdminDashboardService,
 } from '../services/schoolService';
 import { DurationPeriod, Currency } from '@prisma/client';
+import { isPanelStaff } from '../services/roles';
 // import { SessionRequest } from '../types/sessionRequest';
 
 export const createSchoolController = async (req: Request, res: Response) => {
@@ -61,7 +62,7 @@ export const getAllSchoolsController = async (req: Request, res: Response) => {
 export const getSchoolByIdController = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const school = await getSchoolByIdService(id);
+    const school = await getSchoolByIdService(id, isPanelStaff((req as any).user));
     if (!school) {
       return res.status(404).send({ error: 'School not found' });
     }
@@ -466,7 +467,7 @@ export const getCourseByIdController = async (req: Request, res: Response) => {
 // Get all courses
 export const getAllCoursesController = async (req: Request, res: Response) => {
   try {
-    const courses = await getAllCoursesService();
+    const courses = await getAllCoursesService({ staff: isPanelStaff((req as any).user), short: req.query.short === '1' });
     res.status(200).send(courses);
   } catch (error) {
     console.error(error);

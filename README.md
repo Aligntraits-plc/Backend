@@ -1,32 +1,38 @@
-# AlignTraits backend update (23 Dec 2026): better career and course picks, Nursing and Pharmacy, Add a career
+# AlignTraits backend update (23 Dec 2026): launch fixes
 
-This replaces aligntraits-backend-careers-2026-12-23.zip, which was not deployed. It includes everything from it.
+Copy these files over the same paths in the backend repo and redeploy. It works with the website that is live now, so it can go up today. The website zip follows once the designs are approved. No new Railway settings and no database changes.
 
-Copy these files over the same paths in the backend repo and redeploy. Deploy this BEFORE the frontend zip of the same day: the older backend can't score the reworded questions, so students would get weaker career picks. No new Railway variables. One new table (added_careers) is created on its own the first time a report is opened.
+## Ally on reports
+- New reports and picks: Ally answers straight away instead of using up its limit on thinking first, has more room to write, and gets up to 20 seconds for a report and 12 for course picks (was 8).
+- If one part of Ally's answer can't be used, only that part comes from the template.
+- Reports already made are not rewritten.
+- The other Automate features had the same short limits and are fixed too. If ALLY_REPORT_TIMEOUT_MS is set on Railway, remove it.
 
-## Course picks
-- Courses shown for a career now come from that career first, then only from closely related careers. Marketing can no longer show Biomedical Engineering.
-- This applies straight away, to old and new reports.
+## Payments
+- A payment is marked done and the plan switched on together, so a student can't pay and stay locked.
+- A failed payment no longer charges another saved card or a direct debit.
+- New: POST /monthly/payment/check { reference } tells the page after Paystack whether a payment is paid, waiting or failed, and switches the plan on if Paystack's notice is late. The current website doesn't use it yet.
 
-## Career picks (new reports only, reports already made keep their careers)
-- Careers are ranked by the student's answers, the subjects they can apply with, and their personality scores.
-- Only careers AlignTraits has courses for can appear.
-- Nursing and Pharmacy are careers of their own. Healthcare keeps medical laboratory science, physiotherapy, public health, radiography and nutrition.
-- With Ally on reports switched on, each strength and area for growth must be based on that student's own answers and scores.
-
-## Add a career
-- GET, POST and DELETE /career/report/careers: the list to choose from, add one, take one off.
-- Added careers open the same course page, show on the parent link, stay after a retake, and are deleted with the account.
-
-## Survey
-- Scores the two new questions: favourite subjects, and the work they would like to do every day.
-- The career setback question is no longer asked, but it still scores for anyone part way through the old survey. Consulting now comes from "Leading teams and making decisions".
-
-- 10 questions are reworded for SS2 and SS3 students. The old and new wording score the same, so surveys already open still count.
-
-## Emails
-- The sender name is now AlignTraits (was Aligntraits) on welcome, password, payment and other website emails. The address is unchanged. Nothing else about payments changed.
+## Security and privacy
+- Upload history sends only the names of staff.
+- Visitors and students get the course list without admission requirements, cut-offs and admin rules. Staff still get everything. GET /school/courses?short=1 is a smaller list for the search page.
+- Profile photos: images only, up to 5 MB.
+- The old /survey addresses are switched off.
+- Limits per network address are higher, because many students on one mobile network or in one school lab share an address. The 5 wrong codes and 1 hour sign in lock per email are unchanged.
 
 ## Files
-- New: src/services/careerReport/careerRanking.ts
-- Changed: src/routes/careerPathRoutes.ts, src/services/admission/courseMatchService.ts, src/services/automation/allyReports.ts, src/services/careerPathService.ts, src/services/careerReport/careerReportService.ts, src/services/careerReport/reportWriter.ts, src/services/mailServices.ts, src/services/monthlyPaymentService.ts (sender name only), src/types/careerPersonalityData.ts
+- src/controllers/monthlyPaymentCtl.ts
+- src/controllers/schoolController.ts
+- src/middlewares/rateLimit.ts
+- src/middlewares/uploads.ts
+- src/routes/authRoutes.ts
+- src/routes/careerPathRoutes.ts
+- src/routes/monthlyPaymentRoutes.ts
+- src/routes/schoolRoutes.ts
+- src/routes/surveryRoutes.ts
+- src/routes/userRoutes.ts
+- src/services/automation/allyReports.ts
+- src/services/automation/claude.ts
+- src/services/careerReport/careerReportService.ts
+- src/services/monthlyPaymentService.ts
+- src/services/schoolService.ts

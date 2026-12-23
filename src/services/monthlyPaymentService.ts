@@ -114,12 +114,21 @@ async function fulfilAccessPlan(transaction: { id?: string; reference: string; u
     console.error('Access plan paid less than the price:', transaction.reference, paidKobo);
     return { ok: false, status: 400, message: 'Amount paid does not match the plan' };
   }
-  // Mark it done first, so a second webhook cannot add the time twice.
-  const claimed = await db.transaction.updateMany({ where: { reference: transaction.reference, status: { not: TransactionStatus.SUCCESS } }, data: { status: TransactionStatus.SUCCESS } });
-  if (!claimed.count) return { ok: true, status: 200, message: 'Already applied', data: { reference: transaction.reference, status: 'success' } };
-  const current = await db.user.findUnique({ where: { id: transaction.userId }, select: { payment_plan: true, payment_plan_expires_at: true, email: true, firstname: true, lastname: true, emailVerified: true } });
-  const expiresAt = accessPlanEnds(plan, current);
-  await updateUser(transaction.userId, { payment_plan: plan, payment_plan_expires_at: expiresAt });
+  // 23 Dec 2026: the payment is marked done and the plan switched on together, or not at all. It
+  // used to be two steps, so a database error in between left a student paid with no plan, and
+  // Paystack's next notice was answered "Already applied".
+  const done = await db.$transaction(async (tx: any) => {
+    const claimed = await tx.transaction.updateMany({ where: { reference: transaction.reference, status: { not: TransactionStatus.SUCCESS } }, data: { status: TransactionStatus.SUCCESS } });
+    if (!claimed.count) return null;
+    // Two payments at the same moment wait for each other, so both add their time.
+    await tx.$queryRawUnsafe(`SELECT 1 FROM "User" WHERE "id" = $1 FOR UPDATE`, transaction.userId);
+    const student = await tx.user.findUnique({ where: { id: transaction.userId }, select: { payment_plan: true, payment_plan_expires_at: true, email: true, firstname: true, lastname: true, emailVerified: true } });
+    const ends = accessPlanEnds(plan, student);
+    await tx.user.update({ where: { id: transaction.userId }, data: { payment_plan: plan as PaymentPlan, payment_plan_expires_at: ends } });
+    return { current: student, expiresAt: ends };
+  });
+  if (!done) return { ok: true, status: 200, message: 'Already applied', data: { reference: transaction.reference, status: 'success' } };
+  const { current, expiresAt } = done;
   if (current) {
     const host = process.env.WEBSITE_URL || 'https://aligntraits.com';
     await sendMail({
@@ -402,7 +411,8 @@ export const verifySubscriptionPaymentService = async (
         if (transaction.status !== TransactionStatus.SUCCESS) await db.transaction.update({ where: { reference }, data: { status: TransactionStatus.FAILED } });
         return { ok: true, status: 200, message: 'Payment failed' };
       }
-      return fulfilAccessPlan(transaction as any, verification);
+      // Awaited here, so an error answers Paystack with 500 and it sends the notice again.
+      return await fulfilAccessPlan(transaction as any, verification);
     }
 
     const status =
@@ -769,129 +779,42 @@ export const addCardToSubscription = async (
   }
 };
 
-export const handleChargeFailed = async (reference: string) => {
+/*
+  Removed 23 Dec 2026: handleChargeFailed charged another saved card (or a direct debit) when a
+  payment failed, without asking, and did not switch the plan on. A failed payment now stays
+  failed, and the student chooses how to pay again.
+*/
+
+export type PaymentCheck = 'paid' | 'waiting' | 'failed';
+
+/**
+  The page after Paystack asks this what really happened (23 Dec 2026). It asks Paystack, and when
+  the payment went through it switches the plan on straight away, so a late or lost notice from
+  Paystack no longer keeps a student locked. Only the payment's own state is returned.
+*/
+export async function checkAccessPayment(reference: unknown): Promise<{ ok: boolean; status: number; message?: string; data?: { state: PaymentCheck; plan: string } }> {
+  const ref = typeof reference === 'string' ? reference.trim() : '';
+  if (!/^acc_[\w-]{1,120}$/.test(ref)) return { ok: false, status: 404, message: 'Payment not found.' };
+  const row = await db.transaction.findUnique({ where: { reference: ref } });
+  if (!row || !isAccessPlan(row.paymentPlan)) return { ok: false, status: 404, message: 'Payment not found.' };
+  const reply = (state: PaymentCheck) => ({ ok: true, status: 200, data: { state, plan: row.paymentPlan as string } });
+  if (row.status === TransactionStatus.SUCCESS) return reply('paid');
+  let said = '';
   try {
-    const transaction = await db.transaction.findUnique({
-      where: { reference },
-    });
-    if (!transaction || transaction.status === TransactionStatus.SUCCESS) {
-      return;
-    }
-
-    const user = await db.user.findUnique({
-      where: { id: transaction.userId },
-    });
-    if (!user) {
-      console.error('User not found for transaction:', reference);
-      return;
-    }
-
-    const userCards = await db.userCard.findMany({
-      where: { userId: transaction.userId, reusable: true },
-      orderBy: { createdAt: 'asc' },
-    });
-
-    // Retry with other cards
-    for (const card of userCards) {
-      if (card.authorization_code !== user.default_authorization) {
-        const retryResponse = await paystack.transaction.charge({
-          authorization_code: card.authorization_code,
-          email: user.email,
-          amount: transaction.amount * 100,
-          currency: transaction.currency as 'NGN' | 'USD',
-          reference: `retry_${Date.now()}_${reference}`,
-        });
-
-        if (retryResponse.data.status === 'success') {
-          await db.transaction.update({
-            where: { reference: transaction.reference },
-            data: { status: TransactionStatus.SUCCESS },
-          });
-          await updateUser(transaction.userId, {
-            default_authorization: card.authorization_code,
-          });
-          return;
-        }
-      }
-    }
-
-    // Fallback to Direct Debit if enabled and authorized
-    if (process.env.ENABLE_DIRECT_DEBIT === 'true') {
-      const userDirectDebit = await db.userDirectDebit.findFirst({
-        where: { userId: transaction.userId },
-      });
-      if (userDirectDebit?.authorization_code) {
-        const subscriptionCode = user.subscription_code; // Use from User table
-
-        let chargeResponse;
-        if (subscriptionCode) {
-          // Update subscription to use Direct Debit authorization
-          const updateSubscription = await paystack.subscription.update({
-            code: subscriptionCode,
-            authorization: userDirectDebit.authorization_code,
-          });
-          if (updateSubscription.data.status === 'active') {
-            chargeResponse = await paystack.subscription.charge({
-              code: subscriptionCode,
-              amount: transaction.amount * 100,
-            });
-          }
-        } else {
-          // Fallback to one-off charge with Direct Debit
-          chargeResponse = await paystack.transaction.charge({
-            authorization_code: userDirectDebit.authorization_code,
-            email: user.email,
-            amount: transaction.amount * 100,
-            currency: transaction.currency as 'NGN' | 'USD',
-            reference: `debit_${Date.now()}_${reference}`,
-          });
-        }
-
-        if (chargeResponse?.data.status === 'success') {
-          await db.transaction.update({
-            where: { reference: transaction.reference },
-            data: { status: TransactionStatus.SUCCESS },
-          });
-
-          // Update userCard and default authorization
-          const last4 = userDirectDebit.account_number?.slice(-4) || '';
-          await db.userCard.upsert({
-            where: { authorization_code: userDirectDebit.authorization_code },
-            create: {
-              userId: transaction.userId,
-              authorization_code: userDirectDebit.authorization_code,
-              last4,
-              exp_month: '01', // Placeholder for Direct Debit
-              exp_year: '2025', // Placeholder for Direct Debit
-              brand: 'Direct Debit',
-              reusable: true,
-            },
-            update: {
-              last4,
-              exp_month: '01', // Update placeholder
-              exp_year: '2025', // Update placeholder
-            },
-          });
-
-          // Update expiry date for monthly renewal
-          const now = new Date();
-          const expiresAt = addMonths(now, 1); // Match verifySubscriptionPaymentService logic
-
-          await updateUser(transaction.userId, {
-            default_authorization: userDirectDebit.authorization_code,
-            subscription_code: subscriptionCode || null, // Sync with existing or null if none
-            payment_plan_expires_at: expiresAt, // Update expiry date
-          });
-          console.log('Direct Debit successful:', reference);
-        } else {
-          console.warn('Direct Debit charge failed:', chargeResponse?.data);
-        }
-      }
-    }
-  } catch (error: any) {
-    console.error('Error handling charge failed:', error);
+    const v: any = await paystack.transaction.verify({ reference: ref });
+    said = String(v?.data?.status || '').toLowerCase();
+  } catch (e: any) {
+    console.error('Could not ask Paystack about a payment:', e?.message || e);
+    return reply('waiting');
   }
-};
+  if (said === 'success') {
+    const r: any = await verifySubscriptionPaymentService(ref, 'charge.success');
+    if (r?.ok) return reply('paid');
+    return reply(r?.status === 400 ? 'failed' : 'waiting');
+  }
+  // abandoned: they left Paystack without paying. Bank transfers can still be on the way.
+  return reply(['failed', 'abandoned', 'reversed'].includes(said) ? 'failed' : 'waiting');
+}
 
 export const verifyDirectDebitService = async (
   reference: string,

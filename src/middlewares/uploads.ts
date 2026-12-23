@@ -56,3 +56,13 @@ export const imageUploads = (field: string, maxFiles: number) =>
       fileFilter: imagesOnly,
     }).array(field, maxFiles)
   );
+
+/** One image, for example a profile photo. */
+export const imageUpload = (field: string) =>
+  friendly(
+    multer({
+      storage: multer.memoryStorage(),
+      limits: { fileSize: 5 * MB, files: 1 },
+      fileFilter: imagesOnly,
+    }).single(field)
+  );
