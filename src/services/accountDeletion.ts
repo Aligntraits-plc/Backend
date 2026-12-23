@@ -1,3 +1,4 @@
+import { deletePhotoFile, photoFileOf } from './profilePhotoService';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { db } from '../config/db';
@@ -309,6 +310,7 @@ export async function deleteAccountNow(userId: string, opts: { by: string; reaso
   const keep = new Set(KEEP.map(([t, c]) => `${t}.${c}`));
   const toDelete = columns.filter((x) => x.t !== 'User' && x.t !== 'account_deletions' && x.t !== 'team_activity' && !keep.has(`${x.t}.${x.c}`));
   const email = user.email;
+  const photo = await photoFileOf(userId);
 
   await (db as any).$transaction(
     async (tx: Tx) => {
@@ -366,6 +368,7 @@ export async function deleteAccountNow(userId: string, opts: { by: string; reaso
     },
     { timeout: 60000, maxWait: 10000 },
   );
+  deletePhotoFile(photo); // the picture itself, once the account is gone
 }
 
 /** Deletes accounts whose 3 days are over. Runs every 10 minutes. */

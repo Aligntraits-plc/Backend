@@ -10,6 +10,7 @@
 */
 import { db } from '../config/db';
 import { ensureRolesTables } from './rolesTables';
+import { photosFor } from './profilePhotoService';
 import { checkStudentMessage, cleanBody, displayName, fail, initialsOf, ok, rateLimit } from './communityRules';
 import { badgesFor } from './communityBadges';
 
@@ -33,10 +34,11 @@ async function requireSchool(user: AnyUser) {
   return { school };
 }
 
-const person = (u: { id: string; firstname: string; lastname: string } | null | undefined) => ({
+const person = (u: { id: string; firstname: string; lastname: string } | null | undefined, photos: Map<string, string>) => ({
   id: u?.id ?? '',
   name: displayName(u),
   initials: initialsOf(u),
+  photo: (u && photos.get(u.id)) || null,
 });
 
 export async function searchClassmatesService(user: AnyUser, query: unknown) {
@@ -62,12 +64,13 @@ export async function searchClassmatesService(user: AnyUser, query: unknown) {
   const threads = rows.length
     ? await db.directThread.findMany({ where: { OR: rows.map((r) => pair(user.id, r.userId)) } })
     : [];
+  const photos = await photosFor(rows.map((r) => r.userId));
   return ok({
     school: { name: school!.name },
     people: rows.map((r) => {
       const t = threads.find((x) => otherOf(x, user.id) === r.userId && (x.lowId === user.id || x.highId === user.id));
       return {
-        ...person(r.user),
+        ...person(r.user, photos),
         classLevel: r.classLevel,
         // none | sent | received | accepted | declined | blocked
         status: !t ? 'none' : t.status === 'pending' ? (t.requestedById === user.id ? 'sent' : 'received') : t.status,
@@ -141,7 +144,7 @@ export async function listThreadsService(user: AnyUser) {
     where: { id: { in: threads.map((t) => otherOf(t, user.id)) } },
     select: { id: true, firstname: true, lastname: true, role: true },
   });
-  const badges = await badgesFor(others);
+  const [badges, photos] = await Promise.all([badgesFor(others), photosFor(others.map((o) => o.id))]);
   const data = await Promise.all(
     threads.map(async (t) => {
       const other = others.find((o) => o.id === otherOf(t, user.id));
@@ -154,7 +157,7 @@ export async function listThreadsService(user: AnyUser) {
       ]);
       return {
         id: t.id,
-        with: { ...person(other), badge: other ? badges.get(other.id) ?? null : null },
+        with: { ...person(other, photos), badge: other ? badges.get(other.id) ?? null : null },
         status: t.status === 'pending' ? (t.requestedById === user.id ? 'sent' : 'received') : 'accepted',
         unread,
         last: last ? { body: last.body.slice(0, 120), mine: last.userId === user.id, at: last.createdAt } : null,
@@ -184,11 +187,12 @@ export async function threadMessagesService(user: AnyUser, id: unknown, query: {
   const [mine, theirs] = await Promise.all([liveSchoolOf(user.id), liveSchoolOf(otherId)]);
   const canSend = t.status === 'accepted' && !!mine && mine.id === theirs?.id;
   const badges = other ? await badgesFor([other]) : new Map();
+  const photos = await photosFor([otherId]);
   return ok({
     thread: {
       id: t.id,
       status: t.status === 'pending' ? (t.requestedById === user.id ? 'sent' : 'received') : 'accepted',
-      with: { ...person(other), badge: other ? badges.get(other.id) ?? null : null },
+      with: { ...person(other, photos), badge: other ? badges.get(other.id) ?? null : null },
       canSend,
       readOnlyReason: t.status === 'accepted' && !canSend ? 'You are no longer in the same school, so this chat is read only.' : null,
       reported: !!t.reportedAt && t.reportedById === user.id,

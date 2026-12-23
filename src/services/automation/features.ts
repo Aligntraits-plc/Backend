@@ -743,7 +743,7 @@ const allyTeam: FeatureDef = {
   cron: '',
   event: true,
   when: 'Within a minute, 7:00 a.m. to 9:00 p.m.',
-  what: 'Replies to questions about using AlignTraits, from approved facts only. Hands payments, account problems, worries, complaints and anything it is not sure of to the team.',
+  what: 'Greets students and answers questions about using AlignTraits, courses, subjects and JAMB. Asks when a message is unclear. Hands payments, account problems, worries and complaints to the team.',
   whenOff: 'The team answers every message, as today',
   drafts: false,
   hasDefault: false,

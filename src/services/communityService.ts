@@ -1,4 +1,5 @@
 import { isAlly } from './automation/ally';
+import { photosFor } from './profilePhotoService';
 import { allyTeamOn, allyTeamReply, askForPerson, getFlags } from './automation/allyTeam';
 import { db } from '../config/db';
 import { runOnce } from './growthTables';
@@ -216,13 +217,16 @@ async function reactionsFor(messageIds: string[], userId: string) {
   return map;
 }
 
-async function withBadges<T extends MessageRow>(rows: T[]) {
+/** How each author looks: their badge, and their photo when they show it in Community. */
+type Looks = { badges: Map<string, Badge>; photos: Map<string, string> };
+async function looksOf<T extends MessageRow>(rows: T[]): Promise<Looks> {
   const users = rows.map((r) => r.user).filter(Boolean) as { id: string; role: string }[];
-  return badgesFor(users);
+  const [badges, photos] = await Promise.all([badgesFor(users), photosFor(users.map((u) => u.id))]);
+  return { badges, photos };
 }
 
-function presentMessage(m: MessageRow, me: AnyUser, reactions: ReactionSummary[] = [], badges?: Map<string, Badge>) {
-  const badge = m.user ? badges?.get(m.user.id) ?? null : null;
+function presentMessage(m: MessageRow, me: AnyUser, reactions: ReactionSummary[] = [], looks?: Looks) {
+  const badge = m.user ? looks?.badges.get(m.user.id) ?? null : null;
   return {
     id: m.id,
     body: m.body,
@@ -234,6 +238,7 @@ function presentMessage(m: MessageRow, me: AnyUser, reactions: ReactionSummary[]
       : {
           name: displayName(m.user),
           initials: initialsOf(m.user),
+          photo: (m.user && looks?.photos.get(m.user.id)) || null,
           staff: m.fromStaff,
           badge,
         },
@@ -372,17 +377,19 @@ export async function listChannelsService(user: AnyUser) {
         memberCount: c._count.memberships,
         unread,
         lastMessageAt: last?.createdAt ?? null,
-        recentMembers: recent.map((m) => ({ initials: initialsOf(m.user) })),
+        recentMembers: recent.map((m) => ({ id: m.userId, initials: initialsOf(m.user) })),
       };
     })
   );
 
   const block = postBlock(user, profile);
+  const photos = await photosFor([user.id, ...data.flatMap((c) => c.recentMembers.map((m) => m.id))]);
   return ok({
-    channels: data,
+    channels: data.map((c) => ({ ...c, recentMembers: c.recentMembers.map((m) => ({ initials: m.initials, photo: photos.get(m.id) || null })) })),
     me: {
       name: displayName(user),
       initials: initialsOf(user),
+      photo: photos.get(user.id) || null,
       staff: isStaff(user),
       role: user.role || 'USER',
       badge,
@@ -535,7 +542,7 @@ export async function channelMessagesService(
     await db.communityMembership.update({ where: { id: membership.id }, data: { lastReadAt: new Date() } });
   }
 
-  const badges = await withBadges([...rows, ...pinned]);
+  const looks = await looksOf([...rows, ...pinned]);
   return ok({
     channel: {
       id: channel.id,
@@ -548,11 +555,11 @@ export async function channelMessagesService(
     joined: !!membership,
     // Counsellors can remove messages in their own school's channel.
     canModerate: isStaff(user) || (user.role === 'COUNSELLOR' && !!channel.partnerSchoolId),
-    messages: rows.map((m) => presentMessage(m, user, reactions[m.id], badges)),
+    messages: rows.map((m) => presentMessage(m, user, reactions[m.id], looks)),
     hasMore,
     reactions,
     removed,
-    pinned: pinned.map((m) => presentMessage(m, user, [], badges)),
+    pinned: pinned.map((m) => presentMessage(m, user, [], looks)),
     serverTime: new Date(),
   });
 }
@@ -591,7 +598,7 @@ export async function postChannelMessageService(user: AnyUser, slug: unknown, ra
     where: { channelId: channel.id, userId: user.id },
     data: { lastReadAt: new Date() },
   });
-  return ok(presentMessage(row, user, [], await withBadges([row])), 'Sent', 201);
+  return ok(presentMessage(row, user, [], await looksOf([row])), 'Sent', 201);
 }
 
 async function visibleMessage(id: unknown, user?: AnyUser) {
@@ -670,7 +677,7 @@ type TeamRow = {
   sender: { firstname: string; lastname: string } | null;
 };
 
-export const presentTeamMessage = (m: TeamRow) => ({
+export const presentTeamMessage = (m: TeamRow, photos?: Map<string, string>) => ({
   id: m.id,
   body: m.body,
   createdAt: m.createdAt,
@@ -680,9 +687,9 @@ export const presentTeamMessage = (m: TeamRow) => ({
     : m.fromStaff
       ? // 22 Dec 2026: the person's name ("Oluwatosin A.") and own initials; the verified badge comes from the page.
         m.sender
-        ? { name: displayName(m.sender), initials: initialsOf(m.sender) }
+        ? { name: displayName(m.sender), initials: initialsOf(m.sender), photo: photos?.get(m.senderId || '') || null }
         : { name: 'AlignTraits team', initials: 'AT' }
-      : { name: displayName(m.sender), initials: initialsOf(m.sender) },
+      : { name: displayName(m.sender), initials: initialsOf(m.sender), photo: photos?.get(m.senderId || '') || null },
 });
 
 export async function teamMessagesService(user: AnyUser, query: { after?: unknown }) {
@@ -708,7 +715,8 @@ export async function teamMessagesService(user: AnyUser, query: { after?: unknow
       ).reverse();
   await db.communityTeamThread.update({ where: { id: thread.id }, data: { studentReadAt: new Date() } });
   const flag = (await getFlags([thread.id]).catch(() => ({}) as Record<string, any>))[thread.id];
-  return ok({ messages: rows.map(presentTeamMessage), serverTime: new Date(), ally: { on: allyOn, withTeam: flag?.status === 'team' } });
+  const photos = await photosFor(rows.map((r) => r.senderId));
+  return ok({ messages: rows.map((r) => presentTeamMessage(r, photos)), serverTime: new Date(), ally: { on: allyOn, withTeam: flag?.status === 'team' } });
 }
 
 export async function postTeamMessageService(user: AnyUser, rawBody: unknown) {

@@ -26,6 +26,17 @@ export const NIGERIAN_STATES = [
   'Zamfara',
 ] as const;
 
+/**
+ * The state as Settings lists it, or '' when it is not a Nigerian state. The onboarding form's list
+ * calls the capital "Abuja Federal Capital Territory"; Settings calls it "FCT Abuja" (23 Dec 2026).
+ */
+export function nigerianState(v: unknown): string {
+  const t = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').replace(/ state$/i, '') : '';
+  if (!t) return '';
+  if (/^(fct|abuja|abuja federal capital territory|federal capital territory|fct[ ,-]+abuja|abuja[ ,-]+fct|federal capital territory[ ,-]+abuja)$/i.test(t)) return 'FCT Abuja';
+  return NIGERIAN_STATES.find((s) => s.toLowerCase() === t.toLowerCase()) || '';
+}
+
 /* ---------------- Shared field rules ---------------- */
 
 const text = (max: number, message: string) =>

@@ -10,6 +10,7 @@ import {
   getUserActivityHistory,
 } from '../services/userServices';
 import { uploadProfilePicService } from '../services/uploadServices';
+import { nigerianState } from '../services/formsService';
 import { getUserByEmail } from '../models/userModel';
 import { Gender } from '@prisma/client';
 
@@ -100,6 +101,9 @@ const pickProfileFields = (data: Record<string, unknown>) => {
       errors.push(`${key} is not valid`);
     }
   }
+
+  // A Nigerian state is saved the way Settings lists it, so "State you live in" fills in there.
+  if (typeof picked.region === 'string') picked.region = nigerianState(picked.region) || picked.region;
 
   if ('gender' in data) {
     if (data.gender === null || (typeof data.gender === 'string' && GENDERS.includes(data.gender))) {

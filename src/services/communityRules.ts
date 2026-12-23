@@ -109,7 +109,8 @@ export function rateLimit(key: string, { gapMs, max, windowMs }: { gapMs: number
   return { ok: true as const };
 }
 
-/* People are shown by first name and last initial ("Tobi A."), with initials instead of photos. */
+/* People are shown by first name and last initial ("Tobi A."), with initials, or their photo when they chose to
+   show it (23 Dec 2026, see profilePhotoService). */
 export const displayName = (u: { firstname?: string | null; lastname?: string | null } | null | undefined) => {
   const first = (u?.firstname || '').trim() || 'Student';
   const last = (u?.lastname || '').trim();

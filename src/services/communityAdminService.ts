@@ -2,6 +2,7 @@ import { clearFlag, getFlags } from './automation/allyTeam';
 import { db } from '../config/db';
 import { ensureCommunity, presentEvent, presentTeamMessage } from './communityService';
 import { notifyEventCancelled, sendTeamReplyEmail } from './communityMail';
+import { photosFor } from './profilePhotoService';
 import { cleanBody, displayName, fail, initialsOf, isHttpUrl, ok } from './communityRules';
 
 /*
@@ -349,6 +350,7 @@ export async function adminInboxService() {
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
     },
   });
+  const photos = await photosFor(threads.map((t) => t.user.id));
   const data = await Promise.all(
     threads.map(async (t) => {
       const unread = await db.communityTeamMessage.count({
@@ -363,6 +365,7 @@ export async function adminInboxService() {
           email: t.user.email,
           region: t.user.region,
           initials: initialsOf(t.user),
+          photo: photos.get(t.user.id) || null,
         },
         lastMessage: last ? { body: last.body.slice(0, 160), fromStaff: last.fromStaff, createdAt: last.createdAt } : null,
         lastMessageAt: t.lastMessageAt,
@@ -394,6 +397,7 @@ export async function adminInboxThreadService(threadId: string) {
     include: { sender: { select: { firstname: true, lastname: true } } },
   });
   await db.communityTeamThread.update({ where: { id: threadId }, data: { staffReadAt: new Date() } });
+  const photos = await photosFor([thread.user.id]);
   const f = (await getFlags([threadId]).catch(() => ({}) as Record<string, any>))[threadId];
   return ok({
     ally: f ? { status: f.status, reason: f.reason, urgent: !!f.urgent } : null,
@@ -404,8 +408,9 @@ export async function adminInboxThreadService(threadId: string) {
       email: thread.user.email,
       region: thread.user.region,
       initials: initialsOf(thread.user),
+      photo: photos.get(thread.user.id) || null,
     },
-    messages: messages.map(presentTeamMessage),
+    messages: messages.map((m) => presentTeamMessage(m, photos)),
   });
 }
 

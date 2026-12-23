@@ -8,8 +8,9 @@
 import { db } from '../config/db';
 import { myRecord } from './academicRecordStore';
 import { ensureSettingsTables } from './settingsTables';
+import { photoOf } from './profilePhotoService';
 import { fail, ok } from './communityRules';
-import { NIGERIAN_STATES, normaliseNigerianPhone } from './formsService';
+import { NIGERIAN_STATES, nigerianState, normaliseNigerianPhone } from './formsService';
 
 type AnyUser = { id: string; role: string; firstname: string; lastname: string; email: string };
 
@@ -103,7 +104,7 @@ function strengthOf(user: any, s: any, a: ReturnType<typeof academicsOf>, hasSch
     { done: olevelDone, weight: 15, label: "your O'Level grades", to: 'records' },
     { done: !!s?.classLevel, weight: 10, label: 'your class', to: 'profile' },
     { done: !!s?.stateOfOrigin, weight: 10, label: 'your state of origin', to: 'profile' },
-    { done: !!user.region, weight: 5, label: 'the state you live in', to: 'profile' },
+    { done: !!nigerianState(user.region) || (!!user.region && !/^nigeria$/i.test(user.region)), weight: 5, label: 'the state you live in', to: 'profile' },
     { done: !!user.dob, weight: 10, label: 'your date of birth', to: 'profile' },
     { done: !!user.contactNumber, weight: 10, label: 'your phone number', to: 'profile' },
     { done: !!(s?.guardianName && s?.guardianPhone), weight: 5, label: 'a parent or guardian', to: 'profile' },
@@ -147,7 +148,8 @@ export async function getStudentSettingsService(me: AnyUser) {
       classLevel: s.classLevel || '',
       classArm: s.classArm || '',
       stateOfOrigin: s.stateOfOrigin || '',
-      stateLive: user.region || '',
+      // Until 23 Dec 2026 onboarding saved the country here. A country is not a state, so it shows as empty.
+      stateLive: nigerianState(user.region),
       phone: user.contactNumber || '',
       email: user.email,
       emailVerified: !!user.emailVerified,
@@ -162,6 +164,7 @@ export async function getStudentSettingsService(me: AnyUser) {
       guardian2Email: s.guardian2Email || '',
     },
     school,
+    photo: await photoOf(me.id).catch(() => ({ url: user.image || null, inCommunity: false })),
     academics,
     strength: strengthOf(user, s, academics, !!school),
     summary: { classLevel: s.classLevel || '', state: user.region || '', results },
@@ -198,7 +201,7 @@ export async function saveStudentProfileService(me: AnyUser, body: Record<string
   const classLevel = pick(body.classLevel, CLASSES, 'classLevel', 'a class');
   const classArm = pick(body.classArm, ARMS, 'classArm', 'a class arm');
   const stateOfOrigin = pick(body.stateOfOrigin, NIGERIAN_STATES, 'stateOfOrigin', 'a state');
-  const stateLive = pick(body.stateLive, NIGERIAN_STATES, 'stateLive', 'a state');
+  const stateLive = pick(nigerianState(body.stateLive) || (/^nigeria$/i.test(text(body.stateLive, 60)) ? '' : body.stateLive), NIGERIAN_STATES, 'stateLive', 'a state');
   const guardianRelation = pick(body.guardianRelation, RELATIONS, 'guardianRelation', 'a relationship');
 
   const phoneOf = (v: unknown, key: string) => {
@@ -235,7 +238,13 @@ export async function saveStudentProfileService(me: AnyUser, body: Record<string
 
   if (Object.keys(errors).length) return fail(400, 'Check the highlighted answers.', { fields: errors });
 
-  await db.user.update({ where: { id: me.id }, data: { firstname, lastname, dob, region: stateLive, contactNumber: phone } });
+  // Left empty: keep a country saved at sign up (students outside Nigeria), but let a state be cleared.
+  let region: string | null = stateLive;
+  if (!region) {
+    const now = (await db.user.findUnique({ where: { id: me.id }, select: { region: true } }))?.region || null;
+    region = now && !nigerianState(now) ? now : null;
+  }
+  await db.user.update({ where: { id: me.id }, data: { firstname, lastname, dob, region, contactNumber: phone } });
   const data = { middleName: middleName || null, classLevel, classArm, stateOfOrigin, whatsappSame: body.whatsappSame !== false, guardianName: guardianName || null, guardianRelation, guardianPhone,
     guardianEmail, guardian2Name: guardian2Name || null, guardian2Relation: guardian2Name ? guardian2Relation : null, guardian2Phone: guardian2Name ? guardian2Phone : null, guardian2Email: guardian2Name ? guardian2Email : null };
   await db.studentSettings.upsert({ where: { userId: me.id }, update: data, create: { userId: me.id, ...data } });

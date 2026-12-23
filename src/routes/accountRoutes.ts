@@ -9,6 +9,7 @@ import {
   myDeletionService,
   requestDeletionService,
 } from '../services/accountDeletion';
+import { adminRemovePhotoService } from '../services/profilePhotoService';
 import { activityAreasService, activityCsvService, activityPeopleService, listActivityService } from '../services/teamActivity';
 
 /*
@@ -31,6 +32,7 @@ router.post('/account/deletion', loginRequired, handle((req) => requestDeletionS
 router.delete('/account/deletion', loginRequired, handle((req) => cancelMyDeletionService(me(req))));
 
 router.get('/admin/students/:id/account', adminLoginRequired, handle((req) => adminStudentAccountService(me(req), req.params.id)));
+router.delete('/admin/students/:id/photo', adminLoginRequired, handle((req) => adminRemovePhotoService(req.params.id))); // a photo that breaks the Community rules
 router.post('/admin/students/:id/deletion/cancel', adminLoginRequired, handle((req) => adminCancelDeletionService(me(req), req.params.id)));
 router.post('/admin/students/:id/delete', superAdminLoginRequired, handle((req) => adminDeleteNowService(me(req), req.params.id, req.body || {})));
 
