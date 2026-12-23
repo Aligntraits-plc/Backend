@@ -58,18 +58,40 @@ const SYNONYMS: Record<string, string> = {
   accounting: 'financial accounting',
   'accounts': 'financial accounting',
   govt: 'government',
+  'fine arts': 'fine art',
+  ict: 'information and communication technology',
 };
+
+/*
+  Remembers the answer for a text it has seen (24 Dec 2026). Explore courses checks more than
+  10,000 courses against a student's results, and the same few subject lists repeat all the time.
+  The answers are shared, so treat them as read only.
+*/
+function remember<T>(work: (text: string) => T, max: number) {
+  const seen = new Map<string, T>();
+  return (text: string): T => {
+    const known = seen.get(text);
+    if (known !== undefined) return known;
+    const answer = work(text);
+    if (seen.size >= max) seen.clear();
+    seen.set(text, answer);
+    return answer;
+  };
+}
 
 /** "Literature-in -English" and "literature in English " both become "literature in english". */
 export function normSubject(raw: string): string {
-  const s = String(raw || '')
+  return normText(String(raw || ''));
+}
+const normText = remember((raw) => {
+  const s = raw
     .toLowerCase()
     .replace(/[-_]+/g, ' ')
     .replace(/[^a-z ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return SYNONYMS[s] || s;
-}
+}, 5000);
 
 /** The options inside one requirement: "Physics/Biology" -> ["physics", "biology"]. */
 export function optionsOf(requirement: string): string[] {
@@ -103,7 +125,13 @@ function assign(requirements: string[][], studentSubjects: string[]): { matched:
   return { matched, missing };
 }
 
+const requirementsOf = remember((raw) => parseList(raw).map(optionsOf).filter((o) => o.length > 0), 5000);
+const listOf = remember((raw) => parseList(raw), 5000);
+
 const title = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+
+/** For a sentence. A list of 35 subjects used to be written out in full (24 Dec 2026). */
+const needWords = (options: string[]) => (options.length <= 5 ? options.map(title).join(' or ') : 'one more subject from its list');
 
 export type ExamRequirement = { examType: string; requirements: string[][]; grades: string[] };
 
@@ -114,10 +142,12 @@ export function courseRequirements(course: Record<string, any>) {
   for (let i = 1; i <= 10; i++) {
     const examType = String(course[`ExamType${i}`] || '').trim();
     if (!examType) continue;
-    const subjects = parseList(course[`ExamType${i}Subjects`]);
-    const grades = parseList(course[`ExamType${i}SubGrades`]);
+    const rawSubjects = course[`ExamType${i}Subjects`];
+    const rawGrades = course[`ExamType${i}SubGrades`];
+    const subjects = typeof rawSubjects === 'string' ? listOf(rawSubjects) : parseList(rawSubjects);
+    const grades = typeof rawGrades === 'string' ? listOf(rawGrades) : parseList(rawGrades);
     if (subjects.length === 0) continue;
-    const requirements = subjects.map(optionsOf).filter((o) => o.length > 0);
+    const requirements = typeof rawSubjects === 'string' ? requirementsOf(rawSubjects) : subjects.map(optionsOf).filter((o) => o.length > 0);
     const type = examType.toUpperCase();
     if (type === 'JAMB' || type === 'UTME') {
       const { cutOff, source } = utmeCutOff(grades, course.jambCutOffMark);
@@ -169,8 +199,7 @@ export function checkUtme(req: ExamRequirement & { cutOff: number | null }, exam
   const needed = Math.min(4, req.requirements.length);
   const { matched, missing } = assign(req.requirements, exam.subjects);
   if (matched < needed) {
-    const first = missing[0] || [];
-    const name = first.map(title).join(' or ');
+    const name = needWords(missing[0] || []);
     return {
       eligible: false,
       score,
@@ -210,6 +239,7 @@ export function checkOlevel(req: ExamRequirement, exam: StudentExam | undefined 
   });
   const usedSubjects = new Set<string>();
   const problems: string[] = [];
+  let firstNeed = '';
   req.requirements.forEach((opts, i) => {
     const need = (req.grades[i] || 'C6').toUpperCase();
     const needIdx = PASS_GRADES.includes(need) ? PASS_GRADES.indexOf(need) : PASS_GRADES.length - 1;
@@ -220,13 +250,16 @@ export function checkOlevel(req: ExamRequirement, exam: StudentExam | undefined 
       return !!g && PASS_GRADES.includes(g) && PASS_GRADES.indexOf(g) <= needIdx;
     });
     if (hit) usedSubjects.add(hit);
-    else problems.push(`${opts.map(title).join(' or ')} at ${need} or better`);
+    else {
+      problems.push(`${opts.map(title).join(' or ')} at ${need} or better`);
+      if (!firstNeed) firstNeed = `${needWords(opts)} at ${need} or better`;
+    }
   });
   if (problems.length) {
     return {
       eligible: false,
       details: `${req.examType}: needs ${problems.join('; ')}.`,
-      reason: `This course needs ${problems[0]} in ${req.examType}.`,
+      reason: `This course needs ${firstNeed} in ${req.examType}.`,
     };
   }
   return { eligible: true, details: `${req.examType} requirements met.`, reason: `You meet the ${req.examType} requirements.` };

@@ -1,6 +1,7 @@
 // controllers/admissionController.ts
 import { Request, Response } from 'express';
 import Papa from 'papaparse';
+import { examTransform, uploadMessage, wrongFile } from '../services/bulk/bulkRules';
 import {
   updateBulkCourseAdmissionsService,
   updateCourseAdmissionService,
@@ -157,60 +158,13 @@ export const updateBulkCourseAdmissionsController = async (
       header: true,
       skipEmptyLines: true,
       dynamicTyping: true,
-
-      // transform: (value, field) => {
-      //   if (typeof field === 'string') {
-      //     if (field.includes('Subjects') || field.includes('SubGrades')) {
-      //       if (typeof value === 'string') {
-      //         if (value.startsWith('[')) {
-      //           return JSON.parse(value); // Handle JSON array
-      //         }
-      //         return value.split(',').map((item) => item.trim()); // Handle comma-separated
-      //       }
-      //       return value; // Already an array, return as-is
-      //     }
-      //   }
-      //   return value;
-      // },
-
-      transform: (value, field) => {
-        if (typeof field === 'string') {
-          if (field.includes('Subjects') || field.includes('SubGrades')) {
-            if (typeof value === 'string') {
-              let trimmed = value.trim();
-
-              if (trimmed.startsWith('[')) {
-                // TEMPORARY: flatten "X" / "Y" either-or groups into plain
-                // comma-separated entries, e.g. "Government" / "History"
-                // becomes "Government", "History". This loses the either-or
-                // semantics (both will be treated as required, not
-                // alternatives) — acceptable for now, but matching logic
-                // should be revisited to properly model OR-groups later
-                // (see conversation: Option B).
-                trimmed = trimmed.replace(/\s*\/\s*/g, ', ');
-
-                try {
-                  return JSON.parse(trimmed);
-                } catch {
-                  try {
-                    return JSON.parse(trimmed.replace(/'/g, '"'));
-                  } catch {
-                    console.warn(
-                      `Could not parse array for field "${field}": ${trimmed}`
-                    );
-                    return trimmed;
-                  }
-                }
-              }
-              return value.split(',').map((item) => item.trim());
-            }
-            return value;
-          }
-        }
-        return value;
-      },
+      // "Physics/Biology" is one subject with two options, in plain and in ["..."] lists alike
+      // (24 Dec 2026: the options in ["..."] lists used to become separate compulsory subjects).
+      transform: examTransform,
     });
 
+    const wrong = wrongFile('rules', parsedData.meta.fields);
+    if (wrong) return res.status(400).send({ ok: false, message: wrong });
     if (parsedData.errors.length > 0) {
       return res.status(400).send({ error: 'Invalid CSV data' });
     }
@@ -223,8 +177,11 @@ export const updateBulkCourseAdmissionsController = async (
       fileName
     );
 
+    const d = updatedAdmissions.data;
+    const counts = { added: 0, updated: d.updated.length, skipped: d.skipped.length, failed: d.failed.length };
     res.status(200).json({
-      message: 'Course admission logic updated successfully',
+      message: uploadMessage('course', counts, true),
+      counts,
       data: updatedAdmissions,
     });
   } catch (error) {

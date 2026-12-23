@@ -120,7 +120,7 @@ export async function studentInsights(userId: string) {
     // Cut-off = sum of the course's JAMB subject scores (see admission/admissionRules).
     const cutOff = courseCutOff(c as any);
     const details = typeof r.eligibility?.details === 'string' ? r.eligibility.details : '';
-    const effective = cutOff ? effectiveCutOff({ base: cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: schoolData.get(c.university.id)?.applicantsPerPlace }) : null;
+    const effective = cutOff ? effectiveCutOff({ base: cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: schoolData.get(c.university.id)?.applicantsPerPlace, courseMark: c.jambCutOffMark }) : null;
     const placed = placeIn(eligible, details, score, cutOff, effective);
     const sameCurrency = c.currency === c.acceptanceFeeCurrency;
     matches.push({

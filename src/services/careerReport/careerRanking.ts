@@ -1,4 +1,3 @@
-import { db } from '../../config/db';
 import { CAREER_PERSONALITY_DATA } from '../../types/careerPersonalityData';
 import type { TraitScores } from './personality';
 
@@ -21,20 +20,11 @@ import type { TraitScores } from './personality';
 
 type CourseLite = { id: string; title: string; programLevel: string | null; category: { name: string } | null; [k: string]: any };
 
-let cache: { at: number; rows: CourseLite[] } | null = null;
-const CACHE_MS = 10 * 60 * 1000;
-
-/** Every course, read once every 10 minutes, for the subject check. */
+/** Every course, from the list Explore courses keeps in memory, for the subject check. */
 async function allCourses(): Promise<CourseLite[]> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.rows;
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { EXAM_FIELDS_SELECT } = require('../studentInsights');
-  const rows = (await db.course.findMany({
-    select: { id: true, title: true, programLevel: true, category: { select: { name: true } }, ...EXAM_FIELDS_SELECT },
-    take: 20000,
-  })) as unknown as CourseLite[];
-  cache = { at: Date.now(), rows };
-  return rows;
+  const list = require('../admission/catalogue') as { allCourses: () => Promise<unknown> };
+  return (await list.allCourses()) as CourseLite[];
 }
 
 /** Personality fit, 0 to 100: the student's trait scores weighted by what the career leans on. */

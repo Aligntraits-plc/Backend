@@ -14,6 +14,14 @@
     - a school margin from applicants per place (+40 for 10 or more, +25 for 5 to 10,
       +10 for 2 to 5), when the school's demand has been uploaded.
   Margins are only an estimate until departmental cut-offs are uploaded.
+
+  Very competitive courses at public universities (agreed with Tosin, 24 December 2026):
+    - for Medicine, Nursing, Law, Pharmacy and similar, all we usually have is the school's
+      minimum, far below what those departments take. The estimate is that minimum plus 100
+      (Medicine, Dentistry) or 70 (the others). In the 14 course cut-offs published for 2026
+      the usual gap was 100 and 70. None of the 14 was for Law, so Law is the least certain.
+    - when a course has its own published cut-off (jambCutOffMark), it is used as it is,
+      with no margin at all.
 */
 
 export const CHANCE_CAP = 95;
@@ -72,18 +80,39 @@ export function schoolMargin(applicantsPerPlace: number | null | undefined): num
   return 0;
 }
 
+/** How far above the school's minimum the most competitive courses usually are, or 0. */
+export function competitiveGap(title: string): number {
+  const t = String(title || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(education|b ed|bsc ed|nursing education)\b/.test(t)) return 0; // teacher training
+  if (/\bveterinary\b/.test(t)) return /\bmedicine\b/.test(t) ? 70 : 0;
+  if (/\b(medicine and surgery|mbbs|mb bs|mbchb|bds|dentistry|dental surgery)\b/.test(t)) return 100;
+  if (/^(nursing|nursing sciences?|pharmacy|law|civil law|optometry)\b/.test(t)) return 70;
+  if (/\b(doctor of (pharmacy|physiotherapy|optometry)|medical laboratory sciences?|radiography|physiotherapy|islamic law|sharia law|international law)\b/.test(t)) return 70;
+  return 0;
+}
+
 export function effectiveCutOff(input: {
   base: number;
   title: string;
   schoolType?: string | null;
   applicantsPerPlace?: number | null;
+  courseMark?: number | null; // the course's own published cut-off (jambCutOffMark), when there is one
 }): { cutOff: number; estimated: boolean; demand: DemandLevel } {
   const demand = courseDemand(input.title);
+  const isPrivate = String(input.schoolType || '').toUpperCase().includes('PRIVATE');
+  const gap = isPrivate ? 0 : competitiveGap(input.title);
+  // A mark is the course's own only when it is the cut-off we show. Add Course fills in 160 by
+  // itself, so for Medicine, Nursing and the like a mark under 180 is taken as the school's minimum.
+  const mark = Number(input.courseMark) || 0;
+  if (!isPrivate && mark > 0 && Math.round(mark) === Math.round(input.base) && (!gap || mark >= 180)) {
+    return { cutOff: Math.min(400, Math.round(mark)), estimated: false, demand };
+  }
   let course = demand === 'high' ? 40 : demand === 'medium' ? 20 : 0;
-  if (String(input.schoolType || '').toUpperCase().includes('PRIVATE')) course = Math.round(course / 2);
+  if (isPrivate) course = Math.round(course / 2);
   const school = schoolMargin(input.applicantsPerPlace);
-  const cutOff = Math.min(400, Math.round(input.base + course + school));
-  return { cutOff, estimated: course + school > 0, demand };
+  const margin = isPrivate ? course + school : Math.max(course + school, gap);
+  const cutOff = Math.min(400, Math.round(input.base + margin));
+  return { cutOff, estimated: margin > 0, demand };
 }
 
 /** One plain sentence about the score against the cut-off. */

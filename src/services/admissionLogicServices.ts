@@ -960,7 +960,7 @@ export const updateBulkCourseAdmissionsService = async (
           (
             result
           ): result is PromiseFulfilledResult<{ id: string; title: string }> =>
-            result.status === 'fulfilled' && !('message' in result.value)
+            result.status === 'fulfilled' && !('message' in result.value) && !('error' in result.value) // a failed row is not a success
         )
         .map((result) => result.value);
       const batchSkipped = results

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 
 import Papa from 'papaparse';
+import { examTransform, uploadMessage, wrongFile } from '../services/bulk/bulkRules';
 import {
   createBulkCoursesService,
   createBulkSchoolsService2,
@@ -46,6 +47,9 @@ export const createBulkSchoolsController = async (
       dynamicTyping: true,
     });
 
+    // A course file here once failed on every row while the site said it worked (24 Dec 2026).
+    const wrong = wrongFile('schoolAdd', parsedData.meta.fields);
+    if (wrong) return res.status(400).send({ ok: false, message: wrong });
     if (parsedData.errors.length > 0) {
       return res.status(400).send({ error: 'Invalid CSV data' });
     }
@@ -73,8 +77,10 @@ export const createBulkSchoolsController = async (
       fileName
     );
 
+    const counts = { added: results.success.length, updated: 0, skipped: 0, failed: results.failed.length };
     res.status(201).json({
-      message: 'Schools created successfully',
+      message: uploadMessage('school', counts),
+      counts,
       data: results,
     });
   } catch (error) {
@@ -109,8 +115,11 @@ export const createBulkCoursesController = async (
       header: true,
       skipEmptyLines: true,
       dynamicTyping: true,
+      transform: examTransform,
     });
 
+    const wrong = wrongFile('courseAdd', parsedData.meta.fields);
+    if (wrong) return res.status(400).send({ ok: false, message: wrong });
     if (parsedData.errors.length > 0) {
       console.error('CSV Parsing Errors:', parsedData.errors);
       return res.status(400).send({
@@ -131,7 +140,8 @@ export const createBulkCoursesController = async (
 
     res.status(201).json({
       ok: true,
-      message: 'Courses created successfully',
+      message: results.message,
+      counts: results.counts,
       data: results,
     });
   } catch (error: any) {
@@ -215,6 +225,8 @@ export const updateBulkSchoolsController = async (
       dynamicTyping: true,
     });
 
+    const wrong = wrongFile('schoolUpdate', parsedData.meta.fields);
+    if (wrong) return res.status(400).send({ ok: false, message: wrong });
     if (parsedData.errors.length > 0) {
       return res.status(400).send({ error: 'Invalid CSV data' });
     }
@@ -229,8 +241,11 @@ export const updateBulkSchoolsController = async (
       fileName
     );
 
+    const d = updatedSchools.data;
+    const counts = { added: 0, updated: d.updated.length, skipped: d.skipped.length, failed: d.failed.length };
     res.status(200).json({
-      message: 'Schools updated successfully',
+      message: uploadMessage('school', counts),
+      counts,
       data: updatedSchools,
     });
   } catch (error) {
@@ -261,6 +276,8 @@ export const updateBulkCoursesController = async (
       dynamicTyping: true,
     });
 
+    const wrong = wrongFile('courseUpdate', parsedData.meta.fields);
+    if (wrong) return res.status(400).send({ ok: false, message: wrong });
     if (parsedData.errors.length > 0) {
       return res.status(400).send({ error: 'Invalid CSV data' });
     }
@@ -274,8 +291,11 @@ export const updateBulkCoursesController = async (
       fileName
     );
 
+    const d = updatedCourses.data;
+    const counts = { added: 0, updated: d.updated.length, skipped: d.skipped.length, failed: d.failed.length };
     res.status(200).json({
-      message: 'Courses updated successfully',
+      message: uploadMessage('course', counts),
+      counts,
       data: updatedCourses,
     });
   } catch (error) {

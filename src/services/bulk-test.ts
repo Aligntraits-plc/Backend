@@ -16,6 +16,8 @@ import {
   CourseReportData,
 } from '../types/school-course-types';
 import { Currency, DurationPeriod, Prisma } from '@prisma/client';
+import { changedFields, recordCourseChange } from './automation/courseChanges';
+import { rulesOfRow, sameTitle, uploadMessage } from './bulk/bulkRules';
 
 // npm install @prisma/client@^5.19.1 prisma@^5.19.1
 
@@ -1358,6 +1360,14 @@ export const clearOldBulkOperationFailuresService = async (
 //   }
 // };
 
+/*
+  Adds courses from a CSV (24 December 2026):
+    - the admission columns (ExamCountry1 to Adminrule5) can sit in the same row, so one file
+      adds the courses and their admission rules, with no course IDs needed;
+    - a course the school already has is never added twice. Its admission rules are filled in
+      or changed when the row has them, and nothing else about it is touched;
+    - schoolId may be left empty when schoolName is the school's exact name on AlignTraits.
+*/
 export const createBulkCoursesService = async (
   courses: CreateCSVCourseData[],
   userId: string,
@@ -1365,6 +1375,15 @@ export const createBulkCoursesService = async (
 ) => {
   const BATCH_SIZE = 50;
   const successfulCourses: { id: string; title: string }[] = [];
+  const updatedCourses: { id: string; title: string }[] = [];
+  const skippedCourses: { id: string; title: string; message: string }[] = [];
+
+  const byName = courses.filter((c) => !c.schoolId && (c as any).schoolName);
+  if (byName.length) {
+    const all = await db.school.findMany({ select: { id: true, name: true } });
+    const ids = new Map(all.map((x) => [sameTitle(x.name), x.id]));
+    for (const c of byName) c.schoolId = ids.get(sameTitle((c as any).schoolName)) ?? c.schoolId;
+  }
   const failedCourses: (CreateCSVCourseData & { error: string })[] = [];
 
   const schoolIds = [
@@ -1399,21 +1418,62 @@ export const createBulkCoursesService = async (
     existingCategories.map((c) => [c.id, c.name])
   );
 
+  // What each school already has, so the same file twice never makes copies.
+  const already = new Map<string, any[]>();
+  const keyOf = (schoolId: string, title: unknown) => `${schoolId}|${sameTitle(title)}`;
+  for (const c of await db.course.findMany({ where: { schoolId: { in: [...existingSchoolMap.keys()] } } })) {
+    const k = keyOf(c.schoolId, c.title);
+    already.set(k, [...(already.get(k) || []), c]);
+  }
+  const changes: { id: string; fields: string[] }[] = [];
+
   for (let i = 0; i < courses.length; i += BATCH_SIZE) {
     const batch = courses.slice(i, i + BATCH_SIZE);
+    const addedKeys: string[] = []; // forgotten again if this batch is rolled back
 
     try {
       const result = await db.$transaction(
         async (tx) => {
           const batchSuccess: { id: string; title: string }[] = [];
+          const batchUpdated: { id: string; title: string }[] = [];
+          const batchSkipped: { id: string; title: string; message: string }[] = [];
+          const batchChanges: { id: string; fields: string[] }[] = [];
           const batchFailures: (CreateCSVCourseData & { error: string })[] = [];
 
           for (const course of batch) {
             try {
               if (!existingSchoolMap.has(course.schoolId)) {
+                if (!course.schoolId) {
+                  const typed = String((course as any).schoolName ?? '').trim();
+                  throw new Error(typed ? `We could not find a school called "${typed}"` : 'schoolId is required');
+                }
                 throw new Error(
                   `School with ID "${course.schoolId}" does not exist`
                 );
+              }
+
+              if (!String(course.title ?? '').trim()) throw new Error('Title is required');
+              const rules = rulesOfRow(course as any);
+
+              const same = already.get(keyOf(course.schoolId, course.title)) || [];
+              if (same.length > 1 && rules) {
+                throw new Error(
+                  `This school has ${same.length} courses called "${course.title}", so we cannot tell which one to change. Use Update Admission Logic with the course ID.`
+                );
+              }
+              if (same.length) {
+                const old = same[0];
+                const fields = rules ? changedFields(old, { ...old, ...rules }) : [];
+                const differs = !!rules && Object.entries(rules).some(([k, v]) => String(old[k] ?? '') !== String(v));
+                if (!differs) {
+                  batchSkipped.push({ id: old.id, title: old.title, message: 'Already on the site' });
+                  continue;
+                }
+                await tx.course.update({ where: { id: old.id }, data: rules as any });
+                Object.assign(old, rules);
+                batchUpdated.push({ id: old.id, title: old.title });
+                batchChanges.push({ id: old.id, fields });
+                continue;
               }
 
               if (
@@ -1499,7 +1559,7 @@ export const createBulkCoursesService = async (
               const newCourse = await tx.course.create({
                 data: {
                   id: courseId,
-                  title: course.title,
+                  title: String(course.title).trim(),
                   image: profileUrl,
                   schoolId: course.schoolId,
                   scholarship: course.scholarship,
@@ -1516,9 +1576,13 @@ export const createBulkCoursesService = async (
                   loanInformation: course.loanInformation,
                   ratings: course.ratings ?? 0.0,
                   categoryId: course.categoryId ?? undefined,
+                  ...((rules || {}) as any),
                 },
               });
 
+              const key = keyOf(course.schoolId, course.title);
+              already.set(key, [newCourse]);
+              addedKeys.push(key);
               batchSuccess.push({ id: newCourse.id, title: newCourse.title });
             } catch (error: any) {
               const userFriendlyMessage = getFriendlyCourseCreationErrorMessage(
@@ -1534,7 +1598,7 @@ export const createBulkCoursesService = async (
             }
           }
 
-          return { batchSuccess, batchFailures };
+          return { batchSuccess, batchUpdated, batchSkipped, batchChanges, batchFailures };
         },
         {
           timeout: 120000,
@@ -1543,8 +1607,12 @@ export const createBulkCoursesService = async (
       );
 
       successfulCourses.push(...result.batchSuccess);
+      updatedCourses.push(...result.batchUpdated);
+      skippedCourses.push(...result.batchSkipped);
+      changes.push(...result.batchChanges);
       failedCourses.push(...result.batchFailures);
     } catch (batchError) {
+      addedKeys.forEach((k) => already.delete(k));
       for (const course of batch) {
         failedCourses.push({
           ...course,
@@ -1558,6 +1626,9 @@ export const createBulkCoursesService = async (
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+
+  // Students who saved a course hear when its rules change, as with Update Admission Logic.
+  for (const c of changes) await recordCourseChange(c.id, c.fields, 'admin');
 
   // Batch create failure logs
   if (failedCourses.length > 0) {
@@ -1573,7 +1644,7 @@ export const createBulkCoursesService = async (
   }
 
   // Log action history
-  if (successfulCourses.length > 0 || failedCourses.length > 0) {
+  if (successfulCourses.length || updatedCourses.length || skippedCourses.length || failedCourses.length) {
     const userExists = userId
       ? !!(await db.user.findUnique({ where: { id: userId } }))
       : false;
@@ -1583,17 +1654,19 @@ export const createBulkCoursesService = async (
         data: {
           action: 'Bulk Create',
           entity: 'Course',
-          entityIds: successfulCourses.map(({ id, title }) => ({
+          entityIds: [...successfulCourses, ...updatedCourses].map(({ id, title }) => ({
             id,
             name: title,
           })),
           userId: userId,
           metadata: {
-            successCount: successfulCourses.length,
+            successCount: successfulCourses.length + updatedCourses.length,
+            updatedCount: updatedCourses.length,
+            skippedCount: skippedCourses.length,
             failedCount: failedCourses.length,
             fileName: fileName,
             failedMessages: failedCourses.map((f) => f.error),
-            failedItems: JSON.stringify(failedCourses),
+            failedItems: failedCourses as any,
           },
         },
       });
@@ -1604,10 +1677,14 @@ export const createBulkCoursesService = async (
     }
   }
 
+  const counts = { added: successfulCourses.length, updated: updatedCourses.length, skipped: skippedCourses.length, failed: failedCourses.length };
   return {
-    message: 'Bulk course creation process completed',
+    message: uploadMessage('course', counts, true, true),
+    counts,
     data: {
       success: successfulCourses,
+      updated: updatedCourses,
+      skipped: skippedCourses,
       errors: failedCourses,
     },
   };
@@ -1969,9 +2046,7 @@ export const updateBulkCoursesService = async (
                 schoolId: course.schoolId ?? existingCourse.schoolId,
                 scholarship: course.scholarship ?? existingCourse.scholarship,
                 scholarshipInformation:
-                  course.scholarshipInformation !== undefined
-                    ? course.scholarshipInformation
-                    : existingCourse.scholarshipInformation,
+                  course.scholarshipInformation ?? existingCourse.scholarshipInformation, // an empty cell keeps the old value
                 duration: course.duration ?? existingCourse.duration,
                 durationPeriod:
                   course.durationPeriod ?? existingCourse.durationPeriod,
@@ -1989,14 +2064,8 @@ export const updateBulkCoursesService = async (
                   course.programLevel ?? existingCourse.programLevel,
                 loanInformation:
                   course.loanInformation ?? existingCourse.loanInformation,
-                ratings:
-                  course.ratings !== undefined
-                    ? course.ratings
-                    : existingCourse.ratings,
-                categoryId:
-                  course.categoryId !== undefined
-                    ? course.categoryId
-                    : existingCourse.categoryId,
+                ratings: course.ratings ?? existingCourse.ratings,
+                categoryId: course.categoryId ?? existingCourse.categoryId,
               };
 
               if (

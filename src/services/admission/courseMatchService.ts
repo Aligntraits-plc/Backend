@@ -294,7 +294,7 @@ export async function scoreCourses(
     const check = checkCourse(c as any, studentExams);
     if (!check.subjectsOk || !check.olevelOk || check.score === null || check.cutOff === null) continue;
     const d = data.get(c.university.id);
-    const eff = effectiveCutOff({ base: check.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: d?.applicantsPerPlace });
+    const eff = effectiveCutOff({ base: check.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: d?.applicantsPerPlace, courseMark: c.jambCutOffMark });
     const chance = estimateChance(check.score, eff.cutOff);
     const tier = tierOf(chance);
     if (!tier) {

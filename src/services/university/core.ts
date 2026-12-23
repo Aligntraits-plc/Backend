@@ -119,11 +119,12 @@ export async function typicalReplyDays(universityId: string): Promise<number | n
  * Live partner courses by catalogue course id: only LIVE (or LIVE with changes pending)
  * courses of live universities. Used by the course matches.
  */
-export async function livePartnerCourses(courseIds: string[]) {
+export async function livePartnerCourses(courseIds?: string[]) {
   await ensureUniversityTables();
   const out = new Map<string, { uniCourseId: string; universityId: string; university: string; planId: string }>();
-  if (!courseIds.length) return out;
-  const rows = await db.uniCourse.findMany({ where: { courseId: { in: courseIds }, status: 'LIVE' } });
+  if (courseIds && !courseIds.length) return out;
+  // Without a list, every live partner course (Explore courses looks at all 10,000 at once).
+  const rows = await db.uniCourse.findMany({ where: { ...(courseIds ? { courseId: { in: courseIds } } : {}), status: 'LIVE' } });
   if (!rows.length) return out;
   const unis = await db.partnerUniversity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.universityId))] } } });
   const state = new Map<string, Awaited<ReturnType<typeof liveState>>>();

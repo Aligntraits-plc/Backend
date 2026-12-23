@@ -33,6 +33,7 @@ import { ensureFormsTables } from '../formsTables';
 import { fail, ok } from '../communityRules';
 import { EXAM_FIELDS_SELECT } from '../studentInsights';
 import { checkCourse, courseRequirements, OLEVEL_GRADES } from './admissionRules';
+import { subjectLines } from './subjectLines';
 import { CHANCE_CAP, CHANCE_FLOOR, chanceLabel, effectiveCutOff, estimateChance, scoreSentence, tierOf, TIER_LABELS, type Tier } from './chance';
 import { rankingOf, schoolDataFor } from './admissionDataService';
 import { CHANGE_LABEL, changedForStudent } from '../automation/courseChanges';
@@ -127,11 +128,13 @@ export async function coursePageService(me: Me, courseId: string) {
 
   // JAMB: the school's cut-off and our target.
   const utme = req.utme[0] || null;
-  const eff = utme?.cutOff ? effectiveCutOff({ base: utme.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: data?.applicantsPerPlace }) : null;
+  const eff = utme?.cutOff ? effectiveCutOff({ base: utme.cutOff, title: c.title, schoolType: c.university.schoolType, applicantsPerPlace: data?.applicantsPerPlace, courseMark: c.jambCutOffMark }) : null;
   const demandWords = eff?.demand === 'high' ? 'a high demand course' : eff?.demand === 'medium' ? 'a popular course' : null;
   const jamb = utme
     ? {
-        subjects: utme.requirements.map((opts) => opts.map(cap).join(' or ')),
+        subjects: utme.requirements.map((opts) => opts.map(cap).join(' / ')),
+        // What the page shows (24 Dec 2026): short names for long lists, equal lines put together.
+        lines: subjectLines(utme.requirements),
         schoolCutOff: utme.cutOff,
         cutOffIsMinimum: utme.cutOffSource === 'national',
         target: eff?.cutOff ?? null,
@@ -142,10 +145,14 @@ export async function coursePageService(me: Me, courseId: string) {
         scale: eff ? { low: Math.round(eff.cutOff * 0.85), target: eff.cutOff, high: Math.min(400, Math.round(eff.cutOff * 1.25)) } : null,
       }
     : null;
-  const olevel = req.olevel.map((r) => ({
-    examType: r.examType,
-    subjects: r.requirements.map((opts, i) => ({ name: opts.map(cap).join(' or '), grade: OLEVEL_GRADES.includes(r.grades[i]) ? r.grades[i] : 'C6' })),
-  }));
+  const olevel = req.olevel.map((r) => {
+    const grades = r.requirements.map((_, i) => (OLEVEL_GRADES.includes(r.grades[i]) ? r.grades[i] : 'C6'));
+    return {
+      examType: r.examType,
+      subjects: r.requirements.map((opts, i) => ({ name: opts.map(cap).join(' / '), grade: grades[i] })),
+      lines: subjectLines(r.requirements, grades),
+    };
+  });
 
   // The student's chance (subscribed, with results).
   let chance: Chance;

@@ -100,27 +100,42 @@ const norm = (s: string) =>
     .replace(/[^a-z ]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-const words = (s: string) => norm(s).split(' ').filter((w) => w && !STOP.has(w));
+/** The whole name, with the part after the comma: "federal university of technology akure". */
+const fullNorm = (s: string) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/[^a-z ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+const words = (s: string) => [...new Set(fullNorm(s).split(' ').filter((w) => w && !STOP.has(w)))];
 
-function matchSchool(name: string, schools: { id: string; name: string }[]) {
-  const n = norm(name);
-  const exact = schools.find((s) => norm(s.name) === n);
-  if (exact) return exact;
+/*
+  Finds the school a name in the sheet means (24 Dec 2026). The whole name is tried first, so
+  "Federal University of Technology, Akure" and "..., Minna" are two schools. Without the part
+  after the comma, a name only counts when exactly one school has it. When two schools fit
+  equally well the name is left unmatched, because a wrong ranking is worse than none.
+*/
+export function matchSchool(name: string, schools: { id: string; name: string }[]) {
+  const whole = fullNorm(name);
+  if (!whole) return null;
+  const exact = schools.filter((s) => fullNorm(s.name) === whole);
+  if (exact.length === 1) return exact[0];
+  const short = norm(name);
+  const sameStart = schools.filter((s) => norm(s.name) === short);
+  // "University of Lagos" for "University of Lagos, Akoka": one of the two has no town.
+  const noTown = (x: string) => fullNorm(x) === norm(x);
+  if (sameStart.length === 1 && (noTown(name) || noTown(sameStart[0].name))) return sameStart[0];
   const w = words(name);
-  if (w.length === 0) return null;
-  let best: { id: string; name: string } | null = null;
-  let bestScore = 0;
-  for (const s of schools) {
-    const sw = words(s.name);
-    if (sw.length === 0) continue;
-    const shared = w.filter((x) => sw.includes(x)).length;
-    const score = shared / Math.max(w.length, sw.length);
-    if (score > bestScore) {
-      bestScore = score;
-      best = s;
-    }
-  }
-  return bestScore >= 0.75 ? best : null;
+  if (w.length === 0) return sameStart.length === 1 ? sameStart[0] : null;
+  const scored = schools
+    .map((s) => {
+      const sw = words(s.name);
+      return { s, score: sw.length ? w.filter((x) => sw.includes(x)).length / Math.max(w.length, sw.length) : 0 };
+    })
+    .sort((x, y) => y.score - x.score);
+  if (scored[0] && scored[0].score >= 0.75 && !(scored[1] && scored[1].score === scored[0].score)) return scored[0].s;
+  return sameStart.length === 1 ? sameStart[0] : null;
 }
 
 /* ---------------- Upload ---------------- */
@@ -132,7 +147,7 @@ function readSheets(buffer: Buffer): { rows: Parsed[]; found: string[] } {
   const found: string[] = [];
   const out = new Map<string, Parsed>();
   const put = (name: string, patch: Partial<Parsed>) => {
-    const k = norm(name);
+    const k = fullNorm(name);
     if (!k) return;
     out.set(k, { ...(out.get(k) || { name }), ...patch });
   };
