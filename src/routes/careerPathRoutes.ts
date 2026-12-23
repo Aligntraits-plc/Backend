@@ -8,7 +8,10 @@ import {
   submitMySurvey,
 } from '../controllers/careerPathController';
 import {
+  addCareerService,
+  careersToAddService,
   chooseCareerService,
+  removeCareerService,
   myReportService,
   myReportsService,
   oneReportService,
@@ -59,6 +62,9 @@ router.post<{}, WetrocloudResponse>(
    GET  /reports                past reports, newest first
    GET  /reports/:id            one past report
    POST /report/choose          { career } the career the student tapped
+   GET  /report/careers         careers the student can add, A to Z (23 Dec 2026)
+   POST /report/careers         { career } add one to the report
+   DELETE /report/careers?career=Law   take it off again
    POST /report/feedback        { rating 1 to 4, part, wrong }
    POST /report/feedback/shown  the feedback pop-up opened (up to 3 visits per report) */
 const handle =
@@ -78,6 +84,9 @@ router.get('/report', loginRequired, handle((req) => myReportService(me(req))));
 router.get('/reports', loginRequired, handle((req) => myReportsService(me(req))));
 router.get('/reports/:id', loginRequired, handle((req) => oneReportService(me(req), req.params.id)));
 router.post('/report/choose', loginRequired, handle((req) => chooseCareerService(me(req), req.body || {})));
+router.get('/report/careers', loginRequired, handle((req) => careersToAddService(me(req))));
+router.post('/report/careers', loginRequired, handle((req) => addCareerService(me(req), req.body || {})));
+router.delete('/report/careers', loginRequired, handle((req) => removeCareerService(me(req), String(req.query.career || ''))));
 router.post('/report/feedback', loginRequired, handle((req) => reportFeedbackService(me(req), req.body || {})));
 router.post('/report/feedback/shown', loginRequired, handle((req) => feedbackShownService(me(req))));
 

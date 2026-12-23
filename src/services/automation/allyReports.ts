@@ -71,6 +71,8 @@ export async function allyReport(input: {
   answers: { question: string; answer: string }[];
   ruleCareers: string[];
   careerScores: Record<string, number>;
+  /** 23 Dec 2026: every career with its answers, personality fit and courses they qualify for on subjects. */
+  facts?: { key: string; answers: number; personality: number; coursesYouQualifyFor: number | null }[];
 }): Promise<AllyReport | null> {
   const doReport = await allyPartOn('report');
   const doCareers = await allyPartOn('careers');
@@ -78,19 +80,29 @@ export async function allyReport(input: {
   // Loaded here, not at the top: courseMatchService uses this file too.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { CAREER_COURSES } = require('../admission/courseMatchService') as { CAREER_COURSES: Record<string, string[]> };
-  const allowed = Object.keys(CAREER_COURSES);
+  // "Mid-Level Mgmt" reads "Management" too, so it would show twice.
+  const allowed = Object.keys(CAREER_COURSES).filter((k) => k !== 'Mid-Level Mgmt');
   const ranked = rankTraits(input.scores);
   const traits = ranked.map((k: TraitKey) => `${TRAITS[k].name}: ${input.scores[k]} out of 100`).join('; ');
-  const candidates = allowed
-    .map((k) => ({ key: k, label: careerLabel(k), answers: Number(input.careerScores[k] || 0) }))
-    .sort((a, b) => b.answers - a.answers);
+  const candidates = input.facts?.length
+    ? input.facts.filter((f) => allowed.includes(f.key)).map((f) => ({ key: f.key, label: careerLabel(f.key), answers: f.answers, personalityFit: f.personality, coursesYouQualifyFor: f.coursesYouQualifyFor }))
+    : allowed.map((k) => ({ key: k, label: careerLabel(k), answers: Number(input.careerScores[k] || 0) })).sort((a, b) => b.answers - a.answers);
+  const subjectsKnown = !!input.facts?.some((f) => f.coursesYouQualifyFor !== null);
 
   const tasks: string[] = [];
   if (doCareers)
-    tasks.push(`Pick the 4 careers that fit this student best, best first, only from the list of careers (use the "key" exactly). "answers" counts how many of the student's career answers pointed to that career; weigh it with the trait scores. For each, one reason in plain words under 160 characters that points to their answers or scores.`);
+    tasks.push(
+      `Pick the 4 careers that fit this student best, best first, only from the list of careers (use the "key" exactly). "answers" counts how many of the student's career answers pointed to that career; "personalityFit" (0 to 100) is how well their trait scores fit it.${
+        subjectsKnown
+          ? ` "coursesYouQualifyFor" is how many university courses in that career their school subjects and grades already qualify them for. Prefer careers they qualify for; pick a career with 0 only when their answers point to it strongly, and never as the first career.`
+          : ''
+      } The four careers should make sense together for one student. For each, one reason in plain words under 160 characters that points to a specific answer or score of theirs.`,
+    );
   else tasks.push(`Their careers are already chosen: ${JSON.stringify(input.ruleCareers)}. Leave "careers" empty.`);
   if (doReport)
-    tasks.push(`Write the personality report: "heroLine" (one sentence under 140 characters), "who" (two paragraphs, each 60 to 120 words, about how they think, work and get on with people, using their real scores; the second paragraph ends by linking their traits to their first career), "strengths" (3 short sentences) and "growth" (3 short sentences, framed as things to practise).`);
+    tasks.push(
+      `Write the personality report: "heroLine" (one sentence under 140 characters), "who" (two paragraphs, each 60 to 120 words, about how they think, work and get on with people, using their real scores; the second paragraph ends by linking their traits to their first career), "strengths" (3 short sentences) and "growth" (3 short sentences, framed as things to practise). Make every strength and growth point personal to this student: each one names a specific answer they gave or a specific score of theirs, and says what it looks like in school or daily life. No line that could fit any student, and no two lines that say the same thing.`,
+    );
   else tasks.push('Leave "heroLine", "who", "strengths" and "growth" empty.');
 
   const run = await startRun('allyReports', false, 'claude');

@@ -28,7 +28,7 @@ if (!process.env.RESEND_API_KEY) {
 const STUDENT_DEMO_TEMPLATES = ['welcomeEmail', 'welcome-unverified-email'];
 
 export const sendMail = async ({
-  from = 'Aligntraits <no-reply@aligntraits.com>',
+  from = 'AlignTraits <no-reply@aligntraits.com>',
   recipients,
   subject,
   templateName,
@@ -88,7 +88,7 @@ export const sendMail = async ({
 
 // old Function to send an email using Resend
 // export const sendMail = async ({
-//   from = 'Aligntraits <no-reply@aligntraits.com>',
+//   from = 'AlignTraits <no-reply@aligntraits.com>',
 //   recipients,
 //   subject,
 //   templateName,

@@ -224,7 +224,7 @@ async function submitAnswersService(
       // Send welcome email if email is not verified && !updatedUser.emailVerified
       if (!updatedUser.emailVerified) {
         const welcomeEmailResult = await sendMail({
-          from: 'Aligntraits <no-reply@aligntraits.com>',
+          from: 'AlignTraits <no-reply@aligntraits.com>',
           recipients: [updatedUser.email],
           subject: 'Welcome to AlignTraits - Verify Your Email',
           templateName: 'welcome-unverified-email',
@@ -512,7 +512,7 @@ async function calculateCareerPathFromMappingServer(
     // Convert answers to a case-insensitive map for lookup
     const answerMap = new Map(
       answers.map(({ question, answer }) => [
-        question.toLowerCase().replace(/[^a-z0-9]/g, ''), // Normalize question
+        REWORDED_KEYS.get(questionKey(question)) || questionKey(question), // Normalize question
         answer.toLowerCase().replace(/[^a-z0-9]/g, ''), // Normalize answer
       ])
     );
@@ -538,9 +538,12 @@ async function calculateCareerPathFromMappingServer(
             const normalizedOption = answerOption
               .toLowerCase()
               .replace(/[^a-z0-9]/g, '');
+            // 23 Dec 2026: a skipped answer used to match every option. Exact answers only, with
+            // the old loose match kept for long answers (older wording of the same option).
             if (
-              userAnswer.includes(normalizedOption) ||
-              normalizedOption.includes(userAnswer)
+              userAnswer &&
+              (userAnswer === normalizedOption ||
+                (userAnswer.length >= 12 && (userAnswer.includes(normalizedOption) || normalizedOption.includes(userAnswer))))
             ) {
               if (
                 Array.isArray(careers) &&
@@ -789,7 +792,7 @@ async function calculateCareerPathFromMappingServer(
         recommendedCareers: recommendationsWithDetails, // ← Frontend gets BEAUTIFUL rich data
         reasoning,
         // How many answers pointed to each career (top 12), for Ally on reports (22 Dec 2026).
-        careerScores: Object.fromEntries(Object.entries(totalScore).sort((a, b) => b[1] - a[1]).slice(0, 12)),
+        careerScores: Object.fromEntries(Object.entries(totalScore).sort((a, b) => b[1] - a[1])),
       },
     };
   } catch (error) {
@@ -805,7 +808,42 @@ async function calculateCareerPathFromMappingServer(
 }
 
 // This mapping is used to categorize career paths based on user responses
+/*
+  Questions reworded for SS2 and SS3 students (23 Dec 2026): new wording to the wording the table
+  below is keyed by. Both score the same, so surveys started before the change still count.
+*/
+const REWORDED: Record<string, string> = {
+  'When you learn something new, what do you prefer?': 'When learning something new, do you prefer?',
+  'When you work on a group project, what do you do?': 'When working on a group project, do you?',
+  'When you make a decision, what do you do?': 'When making a decision, do you?',
+  'What gives you energy?': 'Do you feel energized by?',
+  'When a group task gets difficult, what do you do?': 'How do you approach challenges at work?',
+  'When you lead a school project, what do you prefer?': 'When managing a project, you prefer?',
+  'What matters most to you in a future job?': 'Which of these job features is most important to you?',
+  'Which kind of job would you choose in future?': 'If you had to choose between two job offers, you would pick?',
+  'When a teacher corrects your work, what do you do?': 'When you receive negative feedback, you:',
+  'What do you do when classmates disagree?': 'How do you handle workplace conflict?',
+};
+const questionKey = (q: string) => q.toLowerCase().replace(/[^a-z0-9]/g, '');
+const REWORDED_KEYS = new Map(Object.entries(REWORDED).map(([now, before]) => [questionKey(now), questionKey(before)]));
+
 const careerPathMappingServer: Record<string, any> = {
+  // Two questions about subjects and daily work, added 23 Dec 2026.
+  interests: {
+    which_subjects_do_you_enjoy_most: {
+      'Biology and Chemistry': ['Medicine', 'Nursing', 'Pharmacy', 'Healthcare', 'Research'],
+      'Mathematics and Physics': ['Engineering', 'IT', 'Data Science'],
+      'Literature, Government or History': ['Law', 'Writing', 'Government', 'Public Relations'],
+      'Economics, Commerce or Accounting': ['Accounting', 'Finance', 'Banking', 'Economics', 'Business'],
+    },
+    which_would_you_most_like_to_do_every_day: {
+      'Treat sick people and help them get better': ['Medicine', 'Nursing'],
+      'Prepare medicines, or test samples in a lab': ['Pharmacy', 'Healthcare', 'Research'],
+      'Design, build or fix things, or write code': ['Engineering', 'IT'],
+      'Argue a case, advise people, or speak for them': ['Law', 'Public Relations', 'Counseling'],
+      'Plan money, sell, or run a business': ['Accounting', 'Business', 'Marketing'],
+    },
+  },
   personality_mbti: {
     when_learning_something_new_do_you_prefer: {
       'Practical, hands-on experience': ['Engineering', 'Accounting', 'IT'],
@@ -820,21 +858,21 @@ const careerPathMappingServer: Record<string, any> = {
       'Consider how it affects people emotionally': ['HR', 'Teaching'],
     },
     do_you_feel_energized_by: {
-      'Socializing and working with groups': ['Sales', 'PR', 'Business'],
+      'Socializing and working with groups': ['Sales', 'Public Relations', 'Business'],
       'Working alone or in quiet environments': ['Research', 'Writing', 'IT'],
     },
   },
   work_behavior_disc: {
     how_do_you_approach_challenges_at_work: {
       'Take control and solve problems quickly': [
-        'Leadership',
+        'Management',
         'Law',
         'Business',
       ],
-      'Persuade and inspire others to contribute': ['Marketing', 'PR', 'Sales'],
+      'Persuade and inspire others to contribute': ['Marketing', 'Public Relations', 'Sales'],
       'Work patiently and maintain team harmony': ['HR', 'Teaching'],
       'Analyze all details before making a decision': [
-        'Data Analysis',
+        'Data Science',
         'Engineering',
       ],
     },
@@ -846,7 +884,7 @@ const careerPathMappingServer: Record<string, any> = {
       ],
       'Engaging people and ensuring collaboration': [
         'Marketing',
-        'Social Careers',
+        'Social Work',
       ],
       'Maintaining a stable workflow and supporting the team': [
         'Healthcare',
@@ -858,7 +896,8 @@ const careerPathMappingServer: Record<string, any> = {
   career_values_schein: {
     which_of_these_job_features_is_most_important_to_you: {
       'Becoming an expert in my field': ['Engineering', 'IT'],
-      'Leading teams and making decisions': ['Business', 'Economics'],
+      // Consulting moved here from the setback question, which is no longer asked (23 Dec 2026).
+      'Leading teams and making decisions': ['Business', 'Economics', 'Consulting'],
       'Having job security and stability': ['Banking', 'Government'],
       'Helping people and making a difference': ['Social Work', 'Teaching'],
     },
@@ -869,47 +908,47 @@ const careerPathMappingServer: Record<string, any> = {
   },
   emotional_intelligence_eq: {
     when_you_receive_negative_feedback_you: {
-      'Take it constructively and improve': ['Public Relations', 'Leadership'],
+      'Take it constructively and improve': ['Public Relations', 'Management'],
       'Feel discouraged but eventually bounce back': [
         'Research',
         'Data Science',
       ],
-      'Get defensive and justify your actions': ['Research', 'Data Science'],
+      // 23 Dec 2026: answers about a weakness give no career points.
+      'Get defensive and justify your actions': [],
     },
     how_do_you_handle_workplace_conflict: {
-      'Address it immediately and resolve the issue': [
-        'HR',
-        'Teaching',
-        'Counseling',
-      ],
-      'Try to mediate and find common ground': ['HR', 'Teaching', 'Counseling'],
-      'Avoid confrontation and let it pass': ['Independent Roles'],
+      // 23 Dec 2026: the two answers used to give the same three careers, so they told us nothing.
+      'Address it immediately and resolve the issue': ['HR', 'Law', 'Management'],
+      'Try to mediate and find common ground': ['Counseling', 'Teaching', 'Social Work'],
+      'Avoid confrontation and let it pass': [],
     },
     which_situation_would_stress_you_the_most: {
-      'Constantly having to network and socialize': ['Analytical Work'],
-      'Working alone for long periods without interaction': ['Dynamic Fields'],
-      'Being in an unpredictable and rapidly changing job': ['Stable Roles'],
-      'Doing the same repetitive tasks every day': ['Dynamic Fields'],
+      // 23 Dec 2026: the group names here are now real careers AlignTraits has courses for.
+      'Constantly having to network and socialize': ['Data Science', 'Research', 'Accounting'],
+      'Working alone for long periods without interaction': ['Marketing', 'Sales', 'Public Relations'],
+      'Being in an unpredictable and rapidly changing job': ['Government', 'Accounting', 'Banking'],
+      'Doing the same repetitive tasks every day': ['Entrepreneurship', 'Startups', 'Marketing'],
     },
   },
   motivation_career_drive: {
     when_you_set_a_goal_how_do_you_pursue_it: {
       'Push myself to achieve it, no matter the obstacles': ['Law', 'Medicine'],
       'Work steadily but adjust if necessary': ['Business', 'Marketing'],
-      'Lose interest if it takes too long': ['Support', 'Admin'],
+      'Lose interest if it takes too long': [],
     },
+    // No longer asked (23 Dec 2026): it changed no student's careers. Kept for surveys already open.
     if_faced_with_a_major_career_setback_what_would_you_do: {
       'Work even harder and find another way': ['Finance', 'Startups'],
       'Reevaluate my options and adjust my plans': [
         'Consulting',
-        'Mid-Level Management',
+        'Management',
       ],
-      'Feel discouraged and consider quitting': ['Routine Roles'],
+      'Feel discouraged and consider quitting': [],
     },
     what_type_of_work_environment_suits_you_best: {
       'High-pressure, competitive fields': ['Law', 'Medicine'],
-      'Balanced work-life environment': ['Creative Fields'],
-      'Low-stress, stable careers': ['Government', 'Admin'],
+      'Balanced work-life environment': ['Writing', 'Teaching', 'Healthcare'],
+      'Low-stress, stable careers': ['Government', 'Support/Admin'],
     },
   },
 };
@@ -1019,7 +1058,7 @@ async function submitAnswersServiceServer(
         updatedUser.email
       );
       const welcomeEmailResult = await sendMail({
-        from: 'Aligntraits <no-reply@aligntraits.com>',
+        from: 'AlignTraits <no-reply@aligntraits.com>',
         recipients: [
           updatedUser.email === 'odionbeauty7@example.com'
             ? 'testuser@resend.dev'

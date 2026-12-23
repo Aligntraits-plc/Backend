@@ -123,7 +123,7 @@ async function fulfilAccessPlan(transaction: { id?: string; reference: string; u
   if (current) {
     const host = process.env.WEBSITE_URL || 'https://aligntraits.com';
     await sendMail({
-      from: 'Aligntraits <no-reply@aligntraits.com>',
+      from: 'AlignTraits <no-reply@aligntraits.com>',
       recipients: [current.email],
       subject: 'Payment Successful - AlignTraits',
       templateName: 'payment-successful-email',
@@ -593,7 +593,7 @@ export const verifySubscriptionPaymentService = async (
     });
     if (user) {
       const paymentEmailResult = await sendMail({
-        from: 'Aligntraits <no-reply@aligntraits.com>',
+        from: 'AlignTraits <no-reply@aligntraits.com>',
         recipients: [user.email],
         subject: 'Payment Successful - AlignTraits',
         templateName: 'payment-successful-email',
@@ -614,7 +614,7 @@ export const verifySubscriptionPaymentService = async (
     });
     if (updatedUser && !updatedUser.emailVerified) {
       const welcomeEmailResult = await sendMail({
-        from: 'Aligntraits <no-reply@aligntraits.com>',
+        from: 'AlignTraits <no-reply@aligntraits.com>',
         recipients: [updatedUser.email],
         subject: 'Welcome to AlignTraits - Verify Your Email',
         templateName: 'welcome-unverified-email',

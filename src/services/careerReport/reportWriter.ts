@@ -237,6 +237,8 @@ const CAREER_FIT: Record<string, [TraitKey, TraitKey, string]> = {
   Research: ['curiosity', 'calm', 'digging deep into hard questions'],
   Writing: ['curiosity', 'calm', 'turning ideas into words'],
   Medicine: ['cooperation', 'calm', 'caring for patients, even under pressure'],
+  Nursing: ['cooperation', 'calm', 'looking after sick people and helping them recover'],
+  Pharmacy: ['organisation', 'calm', 'careful, exact work with medicines'],
   Healthcare: ['cooperation', 'calm', 'caring for people when they need it most'],
   Psychology: ['cooperation', 'curiosity', 'understanding why people think and act as they do'],
   Counseling: ['cooperation', 'calm', 'listening to people and guiding them'],

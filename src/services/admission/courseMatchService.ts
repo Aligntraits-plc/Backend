@@ -45,7 +45,10 @@ export const CAREER_COURSES: Record<string, string[]> = {
   Research: ['biochemistry', 'microbiology', 'chemistry', 'physics', 'biology'],
   Writing: ['english', 'mass communication', 'literature', 'journalism', 'creative writing'],
   Medicine: ['medicine', 'surgery', 'mbbs', 'dentistry', 'dental'],
-  Healthcare: ['nursing', 'pharmacy', 'physiotherapy', 'medical laboratory', 'public health', 'radiography', 'nutrition'],
+  // Nursing and Pharmacy are careers of their own (23 Dec 2026). Healthcare keeps the rest.
+  Nursing: ['nursing', 'midwifery'],
+  Pharmacy: ['pharmacy', 'pharm.d', 'pharmd', 'pharmaceutical'],
+  Healthcare: ['physiotherapy', 'medical laboratory', 'public health', 'radiography', 'nutrition'],
   Psychology: ['psychology'],
   Counseling: ['counselling', 'counseling', 'psychology'],
   'Social Work': ['social work', 'sociology'],
@@ -70,6 +73,75 @@ export const CAREER_COURSES: Record<string, string[]> = {
 };
 const keywordsFor = (career: string) => CAREER_COURSES[career] || [careerLabel(career).toLowerCase()];
 
+/*
+  Related careers (23 Dec 2026). When a career has nothing for a tier, even after the
+  "most competitive" and "closest to 65%" fallbacks inside the same career, the page may
+  borrow from these careers only, in this order. Marketing never shows an Engineering course.
+*/
+export const RELATED_CAREERS: Record<string, string[]> = {
+  IT: ['Data Science', 'Engineering', 'Startups'],
+  Engineering: ['IT', 'Data Science', 'Research'],
+  'Data Science': ['IT', 'Economics', 'Research'],
+  Research: ['Healthcare', 'Pharmacy', 'Data Science', 'Medicine'],
+  Writing: ['Public Relations', 'Marketing', 'Teaching'],
+  Medicine: ['Nursing', 'Pharmacy', 'Healthcare', 'Research'],
+  Nursing: ['Healthcare', 'Medicine', 'Pharmacy'],
+  Pharmacy: ['Healthcare', 'Nursing', 'Medicine', 'Research'],
+  Healthcare: ['Nursing', 'Pharmacy', 'Medicine', 'Research'],
+  Psychology: ['Counseling', 'Social Work', 'Healthcare'],
+  Counseling: ['Psychology', 'Social Work', 'Teaching'],
+  'Social Work': ['Counseling', 'Psychology', 'Government'],
+  Teaching: ['Counseling', 'Writing', 'Psychology'],
+  HR: ['Management', 'Business', 'Psychology'],
+  Law: ['Government', 'Writing'],
+  Government: ['Law', 'Economics', 'Social Work'],
+  Accounting: ['Finance', 'Banking', 'Economics'],
+  Finance: ['Banking', 'Accounting', 'Economics'],
+  Banking: ['Finance', 'Accounting', 'Economics'],
+  Economics: ['Finance', 'Banking', 'Accounting', 'Data Science'],
+  Marketing: ['Public Relations', 'Sales', 'Business', 'Entrepreneurship'],
+  Sales: ['Marketing', 'Business', 'Entrepreneurship'],
+  'Public Relations': ['Marketing', 'Writing', 'Government'],
+  Business: ['Management', 'Entrepreneurship', 'Marketing', 'Economics'],
+  Management: ['Business', 'HR', 'Mid-Level Mgmt'],
+  'Mid-Level Mgmt': ['Management', 'Business', 'HR'],
+  Entrepreneurship: ['Business', 'Startups', 'Marketing'],
+  Startups: ['Entrepreneurship', 'IT', 'Business'],
+  Consulting: ['Business', 'Economics', 'Management'],
+  'Support/Admin': ['Business', 'Management', 'Government'],
+};
+
+/*
+  Course titles a career's words catch by accident (23 Dec 2026): "management" in Estate
+  Management, "economics" in Agricultural Economics, "medicine" in Veterinary Medicine.
+  Education degrees train teachers, so they only count for Teaching.
+*/
+const LOOKALIKES: { careers: string[] | '*'; except?: string[]; test: RegExp }[] = [
+  { careers: '*', except: ['Teaching'], test: /\beducation\b|\(ed\)|\bb\.?\s?ed\b|\bm\.?\s?ed\b/i },
+  {
+    careers: ['Business', 'Management', 'Mid-Level Mgmt', 'Consulting', 'HR', 'Support/Admin', 'Sales', 'Entrepreneurship', 'Startups'],
+    test: /estate|environmental|hospitality|tourism|health information|information resources|fisher|forest|wildlife|educational|sport|land |water|crop|farm|soil|pest|disaster|library/i,
+  },
+  { careers: ['Economics', 'Finance', 'Banking', 'Data Science', 'Consulting', 'Government'], test: /agricultur|home economics|agri-business|agribusiness/i },
+  { careers: ['Medicine', 'Nursing', 'Pharmacy', 'Healthcare', 'Research'], test: /veterinar|animal|fisher|forest|plant|crop|soil/i },
+  { careers: ['Business', 'Management', 'Mid-Level Mgmt', 'Consulting', 'Support/Admin'], test: /health|nursing|hospital|medical/i },
+  { careers: ['Engineering'], test: /agric|social engineering|extension/i },
+  { careers: ['Teaching'], test: /nursing|health|physical and/i },
+];
+const POSTGRAD = /^(pgd|post\s?graduate|m\.?\s?sc|m\.?\s?phil|ph\.?\s?d|mba|ll\.?\s?m|m\.?\s?a\b|m\.?\s?ed|mph|m\.?\s?eng|mpa|master|executive|doctor of philosophy)/i;
+
+/** Undergraduate courses only, without the look-alike titles. */
+export function fitsCareer(career: string, c: { title: string; programLevel?: string | null }) {
+  const level = String(c.programLevel || '');
+  if (/postgrad|master|pgd|ph\.?d|doctor of philosophy/i.test(level) || POSTGRAD.test(c.title.trim())) return false;
+  return !LOOKALIKES.some((l) => (l.careers === '*' ? !l.except?.includes(career) : l.careers.includes(career)) && l.test.test(c.title));
+}
+
+/** The courses for one career (undergraduate, look-alikes left out). */
+export async function coursesForCareer(career: string) {
+  return (await loadCourses(keywordsFor(career))).filter((c) => fitsCareer(career, c));
+}
+
 type CourseRow = Awaited<ReturnType<typeof loadCourses>>[number];
 export async function loadCourses(keywords: string[]) {
   return db.course.findMany({
@@ -88,6 +160,7 @@ export async function loadCourses(keywords: string[]) {
       acceptanceFeeCurrency: true,
       jambCutOffMark: true,
       duration: true,
+      programLevel: true,
       ...EXAM_FIELDS_SELECT,
       university: { select: { id: true, name: true, schoolType: true, region: true } },
     },
@@ -108,6 +181,7 @@ export async function loadCoursesByExactTitle(title: string) {
       acceptanceFeeCurrency: true,
       jambCutOffMark: true,
       duration: true,
+      programLevel: true,
       ...EXAM_FIELDS_SELECT,
       university: { select: { id: true, name: true, schoolType: true, region: true } },
     },
@@ -255,40 +329,47 @@ export async function scoreCourses(
 }
 
 /**
- * The three top picks, one per tier at three different schools: best ranked first, then best chance. `aboveAll` is true when the student's score is at or above the cut-off
- * of every course they qualify for on subjects, which is when the high scorer rules apply.
+ * The three top picks, one per tier at three different schools: best ranked first, then best chance.
+ * `aboveAll` is true when the student's score is at or above the cut-off of every course they
+ * qualify for on subjects, which is when the high scorer rules apply.
+ *
+ * Order (23 Dec 2026): each tier is filled from the chosen career first, then by that career's
+ * own fallbacks (Reach: its most competitive course; Realistic match: the course closest to 65%),
+ * and only then from a closely related career (RELATED_CAREERS), labelled "From a related career".
+ * A tier still empty stays empty (Safety net shows "Ways to a safe option").
  */
 export function pickTop(primary: Match[], related: Match[], aboveAll: boolean) {
   const used = new Set<string>();
   const top: Partial<Record<Tier, Match>> = {};
   const byQuality = (a: Match, b: Match) => a.rankOrder - b.rankOrder || b.chance - a.chance;
-  const tryPick = (pool: Match[], tier: Tier, from: string | null) => {
-    if (top[tier]) return;
-    const hit = pool.filter((m) => m.tier === tier && !used.has(m.schoolId)).sort(byQuality)[0];
-    if (hit) {
-      top[tier] = from ? { ...hit, fromCareer: from } : hit;
-      used.add(hit.schoolId);
-    }
-  };
-  for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(primary, tier, null);
-  for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) tryPick(related, tier, 'related');
-  // Gaps are filled so there are always three picks, each at a school not used yet.
-  const left = () => [...primary, ...related].filter((m) => !used.has(m.schoolId));
-  const take = (tier: Tier, m: Match, extra: Partial<Match> = {}) => {
-    top[tier] = { ...m, tier, tierLabel: TIER_LABELS[tier], fromCareer: related.includes(m) ? 'related' : null, ...extra };
+  const fromOf = (pool: Match[], m: Match) => (pool === related ? m.fromCareer || 'related' : null);
+  const put = (pool: Match[], tier: Tier, m: Match, extra: Partial<Match> = {}) => {
+    top[tier] = { ...m, tier, tierLabel: TIER_LABELS[tier], fromCareer: fromOf(pool, m), ...extra };
     used.add(m.schoolId);
   };
-  // No Reach: the most competitive course they qualify for (highest cut-off).
-  if (!top.reach) {
-    const hit = left().sort((a, b) => b.cutOff - a.cutOff || a.rankOrder - b.rankOrder)[0];
-    if (hit) take('reach', hit, { ambitious: true });
-  }
-  // No Realistic match: a course of 50% or more whose chance is closest to the middle of
-  // that band (65%). Below 50% it stays empty rather than call a long shot realistic.
-  if (!top.realistic) {
-    const hit = left().filter((m) => m.chance >= 50).sort((a, b) => Math.abs(a.chance - 65) - Math.abs(b.chance - 65) || a.rankOrder - b.rankOrder)[0];
-    if (hit) take('realistic', hit);
-  }
+  const fill = (pool: Match[]) => {
+    for (const tier of ['reach', 'realistic', 'safety'] as Tier[]) {
+      if (top[tier]) continue;
+      const hit = pool.filter((m) => m.tier === tier && !used.has(m.schoolId)).sort(byQuality)[0];
+      if (hit) put(pool, tier, hit);
+    }
+    const left = pool.filter((m) => !used.has(m.schoolId));
+    // No Reach: the most competitive course they qualify for (highest cut-off).
+    if (!top.reach) {
+      const hit = left.slice().sort((a, b) => b.cutOff - a.cutOff || a.rankOrder - b.rankOrder)[0];
+      if (hit) put(pool, 'reach', hit, { ambitious: true });
+    }
+    // No Realistic match: a course of 50% or more whose chance is closest to the middle of that
+    // band (65%). Below 50% it stays empty rather than call a long shot realistic.
+    if (!top.realistic) {
+      const hit = pool
+        .filter((m) => !used.has(m.schoolId) && m.chance >= 50)
+        .sort((a, b) => Math.abs(a.chance - 65) - Math.abs(b.chance - 65) || a.rankOrder - b.rankOrder)[0];
+      if (hit) put(pool, 'realistic', hit);
+    }
+  };
+  fill(primary);
+  fill(related);
   // The high scorer note: above every cut-off, so no course was a true Reach.
   const highScorer = aboveAll && !!top.reach?.ambitious;
   return { top, highScorer };
@@ -325,7 +406,8 @@ async function buildMatches(userId: string, career: string, practice?: number | 
   const report = await reportForUser(userId);
   if (!report) return { error: fail(404, 'Take the career survey first.', { code: 'NO_REPORT' }) };
   const careers = report.writing.careers.map((c) => c.key);
-  if (!careers.includes(career)) return { error: fail(400, 'Pick one of the careers on your report.') };
+  // Careers the student added themselves count too (23 Dec 2026).
+  if (!careers.includes(career) && !report.added.some((c) => c.key === career)) return { error: fail(400, 'Pick one of the careers on your report.') };
 
   let exams = await realExams(userId);
   if (practice != null) {
@@ -338,29 +420,31 @@ async function buildMatches(userId: string, career: string, practice?: number | 
   if (!hasJamb(exams) && !predicted) return { error: fail(409, 'Add your results to see courses for this career.', { code: 'NO_RESULTS' }) };
   // Predicted students keep any real O'level they already added out of it: matches use the predicted set.
 
-  const primaryCourses = await loadCourses(keywordsFor(career));
+  const primaryCourses = await coursesForCareer(career);
   const stats = { outOfReach: 0 }; // courses whose cut-off is far above the student's score
   const primary = await scoreCourses(primaryCourses, predicted ? null : exams, predicted, career, stats);
   const primaryIds = new Set(primary.map((m) => m.courseId));
+  // Closely related careers only (23 Dec 2026), those also on the student's report first.
+  const family = RELATED_CAREERS[career] || [];
+  const relatedCareers = [...family.filter((c) => careers.includes(c)), ...family.filter((c) => !careers.includes(c))];
   let related: Match[] = [];
-  for (const other of careers.filter((c) => c !== career)) {
-    const list = await scoreCourses(await loadCourses(keywordsFor(other)), predicted ? null : exams, predicted, other, stats);
+  for (const other of relatedCareers) {
+    const list = await scoreCourses(await coursesForCareer(other), predicted ? null : exams, predicted, other);
     related = related.concat(list.filter((m) => !primaryIds.has(m.courseId)).map((m) => ({ ...m, fromCareer: careerLabel(other) })));
   }
   const seen = new Set<string>();
   related = related.filter((m) => (seen.has(m.courseId) ? false : (seen.add(m.courseId), true)));
 
-  // Above every cut-off: nothing scored under 50% and nothing was too far out of reach.
-  const aboveAll = stats.outOfReach === 0 && [...primary, ...related].every((m) => m.chance >= 50);
+  // Above every cut-off of the career: nothing scored under 50% and nothing was too far out of reach.
+  const aboveAll = stats.outOfReach === 0 && primary.length > 0 && primary.every((m) => m.chance >= 50);
   const { top, highScorer } = pickTop(primary, related, aboveAll);
-  // Name the related career on the card.
-  for (const t of Object.values(top)) if (t && t.fromCareer === 'related') t.fromCareer = related.find((r) => r.courseId === t.courseId)?.fromCareer || 'a related career';
 
   // Ally on reports (22 Dec 2026): Ally may choose the pick in each tier, only from the courses the
-  // rules put in that tier. A practice what-if always uses the rules.
+  // rules put in that tier. Only the chosen career's own courses (23 Dec 2026): a tier the career
+  // has nothing for keeps the rules' pick. A practice what-if always uses the rules.
   if (practice == null) {
     const byQuality = (a: Match, b: Match) => a.rankOrder - b.rankOrder || b.chance - a.chance;
-    const candidates = [...primary.slice().sort(byQuality), ...related.slice().sort(byQuality)];
+    const candidates = primary.slice().sort(byQuality);
     const account = await db.user.findUnique({ where: { id: userId }, select: { region: true } }).catch(() => null);
     const picks = await allyCoursePicks({
       userId,
@@ -544,7 +628,7 @@ export async function savedCoursesFor(userId: string): Promise<SavedCourses> {
     where: { id: { in: slots.map((s) => s.courseId) } },
     select: {
       id: true, title: true, price: true, currency: true, acceptanceFee: true, acceptanceFeeCurrency: true,
-      jambCutOffMark: true, duration: true, ...EXAM_FIELDS_SELECT,
+      jambCutOffMark: true, duration: true, programLevel: true, ...EXAM_FIELDS_SELECT,
       university: { select: { id: true, name: true, schoolType: true, region: true } },
     },
   });

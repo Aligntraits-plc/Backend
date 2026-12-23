@@ -509,6 +509,44 @@ export const CAREER_PERSONALITY_DATA: Record<string, CareerPersonalityDetail> =
       personalityNarrative:
         "People suited to mid-level management typically show high conscientiousness balanced by moderate extraversion and agreeableness, producing someone dependable enough to keep daily operations running and personable enough to support the people executing them. Lower openness reflects a preference for proven processes over constant reinvention, well suited to translating strategy into consistent, repeatable execution. Low neuroticism gives them genuine steadiness, letting them absorb pressure from both leadership and staff without becoming reactive, though that same steadiness can tip into avoiding necessary friction rather than confronting it directly.\n\nThis trait combination fits well with team supervision, operations coordination, and departmental management, where reliability and people support matter more than bold vision. Conscientiousness keeps processes and schedules on track, while their balanced agreeableness and extraversion support both team development and clear day-to-day communication. Lower openness can mean resistance to significant organizational change, and a tendency to avoid rocking the boat sometimes means execution gets prioritized over pushing back on flawed strategy. Even so, mid-level managers with this profile consistently keep organizations functioning day to day, using stability to support their teams and consistent follow-through to turn leadership's plans into real results.",
     },
+    Nursing: {
+      openness: 15,
+      conscientiousness: 30,
+      extraversion: 18,
+      agreeableness: 37,
+      neuroticism: 15,
+      positiveTraits: [
+        'You notice how people feel and want to help them get better.',
+        'You stay steady when things get busy or worrying.',
+        'You work well with others and follow through on care plans.',
+      ],
+      negativeTraits: [
+        'You may carry other people\u2019s worries home with you.',
+        'You could find long shifts draining if you skip rest.',
+        'You might put your own needs last.',
+      ],
+      personalityNarrative:
+        'People suited to nursing usually combine strong agreeableness with high conscientiousness. They care about the person in front of them, and they are careful enough to get the details of that care right. Staying calm helps them think clearly when a ward is busy or a patient is worried.\n\nThis profile fits hospital, community and midwifery work, where patience and accuracy matter at the same time. The same care for others can make it hard to switch off, so rest and support from colleagues are part of doing the job well.',
+    },
+    Pharmacy: {
+      openness: 20,
+      conscientiousness: 42,
+      extraversion: 10,
+      agreeableness: 20,
+      neuroticism: 15,
+      positiveTraits: [
+        'You are careful and exact, and you check your work.',
+        'You like understanding how medicines act in the body.',
+        'You explain things clearly so people can use them safely.',
+      ],
+      negativeTraits: [
+        'You may find it hard to move on until everything is perfect.',
+        'You could get tired of routine checks.',
+        'You might hold back an opinion until you are fully sure.',
+      ],
+      personalityNarrative:
+        'People suited to pharmacy usually show very high conscientiousness. They like order, they check their work, and they are comfortable with tasks where a small mistake matters. Curiosity about how medicines act in the body keeps the science interesting, and calmness helps them stay accurate under pressure.\n\nThis profile fits community and hospital pharmacy, the pharmaceutical industry and research. Precision is the strength; the thing to practise is deciding when something is ready, and speaking up early.',
+    },
     Healthcare: {
       openness: 20,
       conscientiousness: 35,

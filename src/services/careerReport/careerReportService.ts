@@ -20,6 +20,7 @@ import { fail, ok } from '../communityRules';
 import { readPersonalityAnswers, scorePersonality, TRAITS, rankTraits, type TraitKey, type TraitScores } from './personality';
 import { careerLabel, writeReport, type ReportWriting } from './reportWriter';
 import { allyReport, fillName } from '../automation/allyReports';
+import { rankCareers, subjectFit, type CareerFacts } from './careerRanking';
 
 export const RETAKE_DAYS = 7;
 export const FEEDBACK_SCALE = 4;
@@ -55,6 +56,13 @@ export function ensureCareerReportTables(): Promise<void> {
         "wrong" TEXT,
         "createdAt" BIGINT NOT NULL,
         CONSTRAINT "career_report_feedback_pkey" PRIMARY KEY ("id")
+      )`);
+      // Careers the student added to their report themselves (23 Dec 2026). Kept when they retake.
+      await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "added_careers" (
+        "userId" TEXT NOT NULL,
+        "career" TEXT NOT NULL,
+        "createdAt" BIGINT NOT NULL,
+        CONSTRAINT "added_careers_pkey" PRIMARY KEY ("userId", "career")
       )`);
     })().catch((e) => {
       ready = null;
@@ -95,19 +103,24 @@ export type ReportView = {
   ranked: { key: TraitKey; name: string; formal: string; score: number }[];
   strongest: TraitKey[];
   writing: ReportWriting;
+  /** Careers the student added with "Add a career", oldest first. Never one already on the report. */
+  added: { key: string; label: string }[];
   chosenCareer: string | null;
   feedbackDue: boolean;
 };
 
-function present(r: Row): ReportView {
+function present(r: Row, added: string[] = []): ReportView {
   const scores = parse<TraitScores>(r.scores, { curiosity: 0, organisation: 0, social: 0, cooperation: 0, calm: 0 });
+  const writing = parse<ReportWriting>(r.writing, { heroLine: '', who: ['', ''], strengths: [], growth: [], careers: [] });
+  const suggested = new Set(writing.careers.map((c) => c.key));
   return {
     id: r.id,
     createdAt: Number(r.createdAt),
     scores,
     ranked: rankTraits(scores).map((k) => ({ key: k, name: TRAITS[k].name, formal: TRAITS[k].formal, score: scores[k] })),
     strongest: r.strongest.split(',').filter(Boolean) as TraitKey[],
-    writing: parse<ReportWriting>(r.writing, { heroLine: '', who: ['', ''], strengths: [], growth: [], careers: [] }),
+    writing,
+    added: added.filter((k) => !suggested.has(k)).map((k) => ({ key: k, label: careerLabel(k) })),
     chosenCareer: r.chosenCareer,
     // Until answered, the pop-up may open on up to three visits.
     feedbackDue: num(r.feedbackAt) === null && r.feedbackSkips < FEEDBACK_MAX_SHOWS,
@@ -117,6 +130,19 @@ function present(r: Row): ReportView {
 async function latestRow(userId: string): Promise<Row | null> {
   const rows = await db.$queryRawUnsafe<Row[]>(`SELECT * FROM "career_reports" WHERE "userId" = $1 ORDER BY "createdAt" DESC LIMIT 1`, userId);
   return rows[0] || null;
+}
+
+/** The careers this student added themselves, oldest first. */
+async function addedCareers(userId: string): Promise<string[]> {
+  const rows = await db.$queryRawUnsafe<{ career: string }[]>(`SELECT "career" FROM "added_careers" WHERE "userId" = $1 ORDER BY "createdAt", "career"`, userId);
+  return rows.map((r) => r.career);
+}
+
+/** Every career AlignTraits has courses for. "Mid-Level Mgmt" is left out: it reads "Management" too, so a report could show it twice. */
+function allCareers(): string[] {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { CAREER_COURSES } = require('../admission/courseMatchService');
+  return Object.keys(CAREER_COURSES).filter((k) => k !== 'Mid-Level Mgmt');
 }
 
 /** When this student may take the survey again, or null if they can now. */
@@ -163,7 +189,14 @@ export async function createReport(
   const id = crypto.randomUUID();
   const createdAt = Date.now();
   let cleanCareers = careers.filter((c) => c && c !== 'Undetermined').slice(0, 4);
-  const ally = await allyReport({ scores, answers: extra.answers || [], ruleCareers: cleanCareers, careerScores: extra.careerScores || {} }).catch(() => null);
+  // 23 Dec 2026: rank every career by subjects, answers and personality (see ./careerRanking).
+  let facts: CareerFacts[] | undefined;
+  if (extra.careerScores && Object.keys(extra.careerScores).length) {
+    const subjects = await subjectFit(userId).catch(() => null);
+    facts = rankCareers(allCareers(), extra.careerScores, scores, subjects);
+    cleanCareers = facts.slice(0, 4).map((f) => f.key);
+  }
+  const ally = await allyReport({ scores, answers: extra.answers || [], ruleCareers: cleanCareers, careerScores: extra.careerScores || {}, facts }).catch(() => null);
   if (ally?.careers) cleanCareers = ally.careers.map((c) => c.key);
   const writing: ReportWriting & { by?: { report: boolean; careers: boolean } } = writeReport({ firstName, scores, careers: cleanCareers, seed: `${userId}:${createdAt}` });
   if (ally?.careers) {
@@ -190,8 +223,9 @@ type AnyUser = { id: string };
 
 export async function myReportService(user: AnyUser) {
   await ensureCareerReportTables();
-  const [row, old, me] = await Promise.all([
+  const [row, added, old, me] = await Promise.all([
     latestRow(user.id),
+    addedCareers(user.id),
     db.careerResult.findUnique({ where: { userId: user.id }, select: { id: true } }),
     db.user.findUnique({ where: { id: user.id }, select: { firstname: true, lastname: true, region: true } }),
   ]);
@@ -200,7 +234,7 @@ export async function myReportService(user: AnyUser) {
     .findUnique({ where: { userId: user.id }, select: { classLevel: true, removedAt: true } })
     .catch(() => null);
   return ok({
-    report: row ? present(row) : null,
+    report: row ? present(row, added) : null,
     // Took the old survey only: ask them to take the new one to get a personality report.
     hasOldResult: !row && !!old,
     retakeAt: at && at > Date.now() ? at : null,
@@ -246,11 +280,49 @@ export async function chooseCareerService(user: AnyUser, input: Record<string, u
   await ensureCareerReportTables();
   const row = await latestRow(user.id);
   if (!row) return fail(404, 'Take the career survey first.');
-  const careers = parse<string[]>(row.careers, []);
+  const careers = [...parse<string[]>(row.careers, []), ...(await addedCareers(user.id))];
   const career = typeof input?.career === 'string' ? input.career : '';
   if (!careers.includes(career)) return fail(400, 'Pick one of the careers on your report.');
   await db.$executeRawUnsafe(`UPDATE "career_reports" SET "chosenCareer" = $1, "chosenAt" = $2 WHERE "id" = $3`, career, Date.now(), row.id);
   return ok({ career, label: careerLabel(career) });
+}
+
+/* ----------------------------- "Add a career" (23 Dec 2026) ----------------------------- */
+
+/** Careers not on the report yet, A to Z, for the "Add a career" list. */
+export async function careersToAddService(user: AnyUser) {
+  await ensureCareerReportTables();
+  const row = await latestRow(user.id);
+  if (!row) return fail(404, 'Take the career survey first.');
+  const on = new Set([...parse<string[]>(row.careers, []), ...(await addedCareers(user.id))]);
+  const labels = new Set([...on].map(careerLabel));
+  const list = allCareers()
+    .filter((k) => !on.has(k) && !labels.has(careerLabel(k)))
+    .map((k) => ({ key: k, label: careerLabel(k) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return ok(list);
+}
+
+/** Puts a career the student picked on their report, so its courses can be matched. */
+export async function addCareerService(user: AnyUser, input: Record<string, unknown>) {
+  await ensureCareerReportTables();
+  const row = await latestRow(user.id);
+  if (!row) return fail(404, 'Take the career survey first.');
+  const career = typeof input?.career === 'string' ? input.career : '';
+  if (!allCareers().includes(career)) return fail(400, 'Pick a career from the list.');
+  if (!parse<string[]>(row.careers, []).includes(career)) {
+    await db.$executeRawUnsafe(`INSERT INTO "added_careers" ("userId","career","createdAt") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, user.id, career, Date.now());
+  }
+  return ok(present(row, await addedCareers(user.id)));
+}
+
+/** Takes a career the student added off their report. Saved courses stay. */
+export async function removeCareerService(user: AnyUser, career: string) {
+  await ensureCareerReportTables();
+  const row = await latestRow(user.id);
+  if (!row) return fail(404, 'Take the career survey first.');
+  await db.$executeRawUnsafe(`DELETE FROM "added_careers" WHERE "userId" = $1 AND "career" = $2`, user.id, String(career || ''));
+  return ok(present(row, await addedCareers(user.id)));
 }
 
 const PARTS = ['Personality', 'Strengths and growth', 'Career paths'];
@@ -299,5 +371,5 @@ export async function feedbackSummaryService() {
 export async function reportForUser(userId: string): Promise<ReportView | null> {
   await ensureCareerReportTables();
   const row = await latestRow(userId);
-  return row ? present(row) : null;
+  return row ? present(row, await addedCareers(userId)) : null;
 }
