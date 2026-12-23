@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><%= headline %></title>
+</head>
+<body style="margin:0;padding:24px 12px;background:#f2f5f9;font-family:Arial,Helvetica,sans-serif;color:#002650;">
+  <div style="display:none;max-height:0;overflow:hidden;"><%= preview %></div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #dbe4ee;border-radius:12px;">
+    <tr>
+      <td style="padding:28px 24px;">
+        <img src="https://res.cloudinary.com/dnd6g0t90/image/upload/v1734808959/full-logo_jvosfh.png" alt="AlignTraits" width="160" style="display:block;margin:0 0 20px;">
+        <p style="margin:0 0 10px;font-size:13px;font-weight:bold;color:#0062cc;">Your plan</p>
+        <h1 style="margin:0 0 16px;font-size:22px;line-height:30px;color:#004085;"><%= headline %></h1>
+        <p style="margin:0 0 14px;font-size:15px;line-height:24px;">Hi<%= name ? ' ' + name : '' %>,</p>
+        <p style="margin:0 0 16px;font-size:15px;line-height:24px;"><%= intro %> <strong><%= day %></strong>. We will not charge you automatically.</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;width:100%;background:#eef4fb;border-radius:12px;">
+          <tr><td style="padding:16px 18px;">
+            <p style="margin:0 0 8px;font-size:15px;line-height:23px;"><strong><%= keepLabel %></strong> <%= keep %></p>
+            <p style="margin:0;font-size:15px;line-height:23px;"><strong><%= loseLabel %></strong> <%= lose %></p>
+          </td></tr>
+        </table>
+        <p style="margin:0 0 16px;font-size:15px;line-height:24px;"><%= more %></p>
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px;width:100%;table-layout:fixed;">
+          <tr>
+            <td valign="top" style="border:1px solid #dbe4ee;border-radius:12px;padding:14px;">
+              <p style="margin:0;font-size:14px;font-weight:bold;color:#33669d;">3 months</p>
+              <p style="margin:4px 0;font-size:22px;line-height:28px;font-weight:bold;">&#8358;3,700</p>
+              <p style="margin:0;font-size:13px;color:#33669d;">Pay once</p>
+            </td>
+            <td style="width:12px;font-size:0;">&nbsp;</td>
+            <td valign="top" style="border:2px solid #004085;border-radius:12px;padding:14px;background:#f4f8fc;">
+              <p style="margin:0;font-size:14px;font-weight:bold;color:#33669d;">Full year</p>
+              <p style="margin:4px 0;font-size:22px;line-height:28px;font-weight:bold;">&#8358;9,900</p>
+              <p style="margin:0;font-size:13px;color:#33669d;">Pay once. Saves &#8358;4,900</p>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:0;"><a href="<%= url %>" style="display:inline-block;padding:13px 22px;background:#004085;color:#ffffff;text-decoration:none;border-radius:999px;font-size:15px;font-weight:bold;"><%= button %></a></p>
+        <p style="margin:20px 0 0;font-size:15px;line-height:24px;">The AlignTraits team</p>
+      </td>
+    </tr>
+  </table>
+  <p style="max-width:600px;margin:14px auto 0;font-size:12px;line-height:18px;color:#33669d;text-align:center;"><%= footer %></p>
+</body>
+</html>

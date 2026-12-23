@@ -182,6 +182,10 @@ export async function parentLinkService(user: AnyUser) {
   });
 }
 
+/** When a paid plan ends within 14 days it can be extended early: the new time is added (23 Dec 2026). */
+const canExtend = (u: { payment_plan?: string | null; payment_plan_expires_at?: Date | null } | null) =>
+  !!u && (u.payment_plan === 'QUARTERLY' || u.payment_plan === 'YEARLY') && !!u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() - Date.now() < 14 * 24 * 3600 * 1000;
+
 /** Builds the report a parent sees, or a counsellor prints. */
 export async function buildReport(userId: string) {
   const [user, link, personality, admission] = await Promise.all([
@@ -206,6 +210,7 @@ export async function buildReport(userId: string) {
     // The personality report from the new career survey (null if they only took the old one).
     personality,
     // Whether course matches are unlocked; the parent link offers "Unlock for <name>" when not.
+    planEndsAt: canExtend(user) ? user.payment_plan_expires_at : null,
     subscribed: !!(user.payment_plan && user.payment_plan_expires_at && user.payment_plan_expires_at.getTime() > Date.now()),
     admission,
     ...report,
@@ -251,12 +256,12 @@ export async function parentUnlockService(token: unknown, input: Record<string, 
   const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase().slice(0, 200) : '';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(400, 'Enter your email address for the receipt.');
   const u = await db.user.findUnique({ where: { id: userId }, select: { payment_plan: true, payment_plan_expires_at: true } });
-  if (u?.payment_plan && u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() > Date.now()) {
+  if (u?.payment_plan && u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() > Date.now() && !(input?.extend === true && canExtend(u))) {
     return fail(409, 'These course matches are already unlocked.', { code: 'ALREADY_UNLOCKED' });
   }
   // Come back to the same career's courses, so the parent sees them unlock.
   const career = typeof input?.career === 'string' && /^[A-Za-z][A-Za-z /-]{0,39}$/.test(input.career) ? input.career : '';
-  const back = `${siteUrl()}/report/${encodeURIComponent(token as string)}?unlocked=1${career ? `&career=${encodeURIComponent(career)}` : ''}`;
+  const back = `${siteUrl()}/report/${encodeURIComponent(token as string)}?unlocked=1${input?.extend === true ? '&extend=1' : ''}${career ? `&career=${encodeURIComponent(career)}` : ''}`;
   // 3 months (default) or a full year, chosen on the unlock card (20 Dec 2026).
   const plan = input?.plan === 'YEARLY' ? 'YEARLY' : 'QUARTERLY';
   const r = await initializeParentUnlock(userId, email, back, plan);

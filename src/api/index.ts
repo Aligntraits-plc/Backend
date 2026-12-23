@@ -28,6 +28,7 @@ import CommunityRoutes from '../routes/communityRoutes';
 import RolesRoutes from '../routes/rolesRoutes';
 import GrowthRoutes from '../routes/growthRoutes';
 import FinanceRoutes from '../routes/financeRoutes';
+import SystemRoutes from '../routes/systemRoutes';
 import UniversityRoutes from '../routes/universityRoutes';
 import SiteSettingsRoutes from '../routes/siteSettingsRoutes';
 import AutomationRoutes from '../routes/automationRoutes';
@@ -75,6 +76,7 @@ router.use('/community', CommunityRoutes);
 // Referral partners, school insights, news, practice exams, ambassador flags (3 Dec 2026)
 // Finance: money in, money out and statements, super admins only (23 Dec 2026)
 router.use('/admin/finance', FinanceRoutes);
+router.use('/admin/system', SystemRoutes); // super admins only
 router.use('/', GrowthRoutes);
 router.use('/', UniversityRoutes);
 router.use('/', RolesRoutes);

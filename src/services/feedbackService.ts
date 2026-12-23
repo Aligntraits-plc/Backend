@@ -1,6 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import { db } from '../config/db';
 
-const prisma = new PrismaClient();
+const prisma = db; // one shared connection for the whole server (23 Dec 2026)
 
 interface CreateFeedbackInput {
   isSatisfied: boolean;

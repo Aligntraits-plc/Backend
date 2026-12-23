@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { render } from 'ejs';
 import { Resend } from 'resend';
+import { signal } from './healthSignals';
 // import { resend } from '../config/resend';
 
 dotenv.config();
@@ -43,6 +44,7 @@ export const sendMail = async ({
   try {
     const resend = getResend();
     if (!resend) {
+      signal('emails', false, recipients[0]);
       return {
         ok: false,
         status: 500,
@@ -66,6 +68,8 @@ export const sendMail = async ({
 
     if (error) {
       console.error('Resend error details:', error);
+      // One wrong address is that person's typing, not a problem with our emails.
+      if (!/invalid.*(to|email|address|recipient)/i.test(`${error.name} ${error.message}`)) signal('emails', false, recipients[0]);
       return {
         ok: false,
         status: 500,
@@ -74,6 +78,7 @@ export const sendMail = async ({
       };
     }
 
+    signal('emails', true);
     return {
       ok: true,
       status: 200,
@@ -82,6 +87,7 @@ export const sendMail = async ({
     };
   } catch (error) {
     console.error('SendMail error:', error);
+    signal('emails', false, recipients[0]);
     throw error;
   }
 };

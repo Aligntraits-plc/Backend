@@ -1,5 +1,5 @@
 import { checkPersonality, createReport } from './careerReport/careerReportService';
-import { PrismaClient, Roles } from '@prisma/client';
+import { Roles } from '@prisma/client';
 import dotenv from 'dotenv';
 import Wetrocloud from 'wetro-sdk';
 import MessageResponse from '../types/messageResponse';
@@ -15,7 +15,7 @@ if (!process.env.WETRO_API_KEY) {
 }
 
 // Initialize Prisma client
-const prisma = new PrismaClient();
+const prisma = db; // one shared connection for the whole server (23 Dec 2026)
 
 // Initialize Wetrocloud client
 let wetroClient: Wetrocloud | null = null;

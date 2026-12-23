@@ -1,8 +1,9 @@
+import { db } from '../../config/db';
 import { checkOlevel, checkUtme, optionsOf, parseList, utmeCutOff } from '../admission/admissionRules';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { getUserByEmail } from '../../models/userModel';
 
-const prisma = new PrismaClient();
+const prisma = db; // one shared connection for the whole server (23 Dec 2026)
 
 interface ExamInput {
   examType: string;

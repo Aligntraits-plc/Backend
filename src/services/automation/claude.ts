@@ -1,4 +1,5 @@
 import { db } from '../../config/db';
+import { signal } from '../healthSignals';
 import { sendNotice, siteUrl } from '../rolesMail';
 import { getSettings, monthStart, noteRun, Run, saveRunUsage, saveSettings, spendSince } from './store';
 
@@ -123,6 +124,18 @@ export type Ask = {
 
 /** One request to Claude. Returns the text of the answer. */
 export async function askClaude(a: Ask): Promise<string> {
+  try {
+    const text = await askOnce(a);
+    signal('ally', true);
+    return text;
+  } catch (e) {
+    // Automate stopping itself (credit, budget, key) already emails the admins.
+    if (!(e instanceof AutomationStopped)) signal('ally', false);
+    throw e;
+  }
+}
+
+async function askOnce(a: Ask): Promise<string> {
   await checkAllowed();
   const tools = a.webSearch
     ? [

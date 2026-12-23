@@ -17,6 +17,9 @@ import { startAutomationSchedule } from './services/automation/service';
 import { activityMiddleware } from './services/teamActivity';
 import { startDeletionSchedule } from './services/accountDeletion';
 import { startFinanceSchedule } from './jobs/financeJob';
+import { healthMiddleware, startSystemWatch } from './services/systemHealth';
+import { startPlanReminders } from './services/planReminders';
+import { ensureSpeedIndexes } from './services/speedIndexes';
 
 require('dotenv').config();
 
@@ -41,6 +44,8 @@ app.get<{}, MessageResponse>('/', (req, res) => {
   });
 });
 
+// System: notes requests that end in a server error (23 Dec 2026).
+app.use('/api/v1', healthMiddleware);
 // Team activity: every change made by admin panel staff is written down (22 Dec 2026).
 app.use('/api/v1', activityMiddleware);
 app.use('/api/v1', api);
@@ -59,6 +64,10 @@ startAutomationSchedule();
 startDeletionSchedule();
 // Finance: reads Paystack every night (23 Dec 2026).
 startFinanceSchedule();
+// System page and its emails, plan reminders, and indexes that keep pages fast (23 Dec 2026).
+startSystemWatch();
+startPlanReminders();
+ensureSpeedIndexes().catch(() => undefined);
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);

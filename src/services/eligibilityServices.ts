@@ -1,5 +1,6 @@
+import { db } from '../config/db';
 import { checkOlevel, checkUtme, optionsOf, utmeCutOff } from './admission/admissionRules';
-import { PrismaClient, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import dotenv from 'dotenv';
 import Wetrocloud from 'wetro-sdk';
 import axios, { AxiosError } from 'axios';
@@ -11,7 +12,7 @@ if (!process.env.WETRO_API_KEY) {
   throw new Error('WETRO_API_KEY is required for eligibility checks');
 }
 
-const prisma = new PrismaClient();
+const prisma = db; // one shared connection for the whole server (23 Dec 2026)
 
 const wetroClient = new Wetrocloud({ apiKey: process.env.WETRO_API_KEY! });
 console.log('Wetrocloud client initialized successfully');

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><%= headline %></title>
+</head>
+<body style="margin:0;padding:24px 12px;background:#f2f5f9;font-family:Arial,Helvetica,sans-serif;color:#002650;">
+  <div style="display:none;max-height:0;overflow:hidden;"><%= preview %></div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #dbe4ee;border-radius:12px;">
+    <tr>
+      <td style="padding:28px 24px;">
+        <img src="https://res.cloudinary.com/dnd6g0t90/image/upload/v1734808959/full-logo_jvosfh.png" alt="AlignTraits" width="160" style="display:block;margin:0 0 20px;">
+        <p style="margin:0 0 10px;font-size:13px;font-weight:bold;color:#0062cc;">AlignTraits alert</p>
+        <h1 style="margin:0 0 16px;font-size:22px;line-height:30px;color:#004085;"><%= headline %></h1>
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;width:100%;background:<%= bad ? '#fef3f2' : '#eef4fb' %>;border:1px solid <%= bad ? '#fecdca' : '#dbe4ee' %>;border-radius:12px;">
+          <tr><td style="padding:12px 18px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;">
+              <% details.forEach(function (d) { %>
+              <tr>
+                <td valign="top" style="width:124px;padding:4px 10px 4px 0;font-size:15px;line-height:22px;color:#475467;"><%= d.label %></td>
+                <td valign="top" style="padding:4px 0;font-size:15px;line-height:22px;font-weight:bold;"><%= d.value %></td>
+              </tr>
+              <% }) %>
+            </table>
+          </td></tr>
+        </table>
+        <% if (steps.length) { %>
+        <p style="margin:0 0 4px;font-size:15px;line-height:24px;font-weight:bold;">What to do</p>
+        <% steps.forEach(function (s, i) { %>
+        <p style="margin:0 0 4px;font-size:15px;line-height:24px;"><%= i + 1 %>. <%= s %></p>
+        <% }) %>
+        <% } %>
+        <p style="margin:16px 0;"><a href="<%= url %>" style="display:inline-block;padding:13px 22px;background:#004085;color:#ffffff;text-decoration:none;border-radius:999px;font-size:15px;font-weight:bold;">Open System</a></p>
+        <% lines.forEach(function (l) { %>
+        <p style="margin:0;font-size:15px;line-height:24px;"><%= l %></p>
+        <% }) %>
+        <p style="margin:20px 0 0;font-size:15px;line-height:24px;">The AlignTraits team</p>
+      </td>
+    </tr>
+  </table>
+  <p style="max-width:600px;margin:14px auto 0;font-size:12px;line-height:18px;color:#33669d;text-align:center;">You get this because you are a super admin on AlignTraits. Change this in System.</p>
+</body>
+</html>
