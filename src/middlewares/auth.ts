@@ -21,8 +21,13 @@ const requireRoles =
     if (!authHeader) return res.status(401).send('Access denied, empty token');
 
     const token = authHeader.split(' ')[1] ?? '';
+    let verified: { userId: string };
     try {
-      const verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string };
+      verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string };
+    } catch (err) {
+      return res.status(400).send('Invalid token');
+    }
+    try {
       const user = await getUserById(verified.userId);
       if (!user) return res.status(404).send('User not found');
       if (roles && !roles.includes(user.role)) return res.status(403).send(denied);
@@ -30,7 +35,9 @@ const requireRoles =
       noteSeen(user.id); // "last seen" for counsellor and school insights (at most hourly)
       next();
     } catch (err) {
-      return res.status(400).send('Invalid token');
+      // The database did not answer. The login is still good, so this must not say "Invalid token":
+      // the website would sign the person out (23 Dec 2026).
+      next(err);
     }
   };
 

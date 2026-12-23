@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ensureFinanceTables } from './finance/paystackData';
 import { db } from '../config/db';
 import { ensureGrowthTables } from './growthTables';
 import { fail, ok } from './communityRules';
@@ -49,19 +50,43 @@ export type Earning = {
   status?: 'owed' | 'paid out';
 };
 
+/** Payments refunded in full in Paystack. */
+async function refundedReferences(): Promise<Set<string>> {
+  try {
+    await ensureFinanceTables();
+    const rows = (await db.$queryRawUnsafe(
+      `SELECT f."reference" FROM "finance_payments" f LEFT JOIN "finance_refunds" r ON r."paystackId" = f."paystackId" AND r."status" <> 'failed'
+       GROUP BY f."reference", f."status", f."amount" HAVING f."status" IN ('reversed', 'reversal_pending') OR (f."amount" > 0 AND COALESCE(SUM(r."amount"), 0) >= f."amount" - 0.5)`
+    )) as { reference: string }[];
+    return new Set(rows.map((r) => r.reference));
+  } catch (e) {
+    console.error('Refunded payments could not be read:', e);
+    return new Set();
+  }
+}
+
+/** What a partner earned from one payment, for the Finance page. */
+export async function partnerEarningFor(partnerId: string, reference: string) {
+  const t = await totalsFor(partnerId);
+  return t.earnings.find((e) => e.reference === reference) || null;
+}
+
 /** Each referred student's first monthly payment, oldest first. */
 async function earningsFor(partnerId: string): Promise<{ referrals: { userId: string; createdAt: Date }[]; earnings: Earning[] }> {
   const referrals = await db.partnerReferral.findMany({ where: { partnerId }, select: { userId: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
   if (!referrals.length) return { referrals, earnings: [] };
   const ids = referrals.map((r) => r.userId);
-  const [txs, users] = await Promise.all([
+  const [all, users, back] = await Promise.all([
     db.transaction.findMany({
       where: { userId: { in: ids }, status: 'SUCCESS', paymentPlan: { in: [...PAID_PLANS] } },
       orderBy: { createdAt: 'asc' },
       select: { userId: true, paymentPlan: true, amount: true, currency: true, reference: true, createdAt: true },
     }),
     db.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstname: true, lastname: true } }),
+    refundedReferences(),
   ]);
+  // Money that was given back earns nothing (23 Dec 2026).
+  const txs = all.filter((t) => !back.has(t.reference));
   const names = new Map(users.map((u) => [u.id, shortName(u)]));
   const seen = new Set<string>();
   const earnings: Earning[] = [];

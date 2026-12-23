@@ -18,8 +18,11 @@ import { createHmac } from 'crypto';
 import { getClientIp } from 'request-ip';
 import { PaymentPlan } from '@prisma/client';
 import { findAccountByEmail } from '../models/userModel';
+import { noteWebhook } from '../services/finance/paystackData';
 
 const ONE_TIME_PLAN_ON_SALE = false;
+// No monthly plan is sold, and Paystack has no subscriptions (checked with Tosin 23 Dec 2026).
+const MONTHLY_PLANS_ON_SALE = false;
 
 export const initOneTimePayment = async (
   req: Request,
@@ -89,9 +92,10 @@ export const initMonthlySubscription = async (
       return res.status(result.status).json(result);
     }
 
-    // The monthly plans are no longer sold; running subscriptions continue until cancelled.
+    // The monthly plans are no longer sold (20 Dec 2026), and no one is subscribed to them. An old
+    // page can no longer start one: its renewals would charge the card without adding time.
     // The school plan comes from a school code and is never charged.
-    if (paymentPlan !== 'LOCAL_MONTHLY' && paymentPlan !== 'GLOBAL_MONTHLY') {
+    if (!MONTHLY_PLANS_ON_SALE || (paymentPlan !== 'LOCAL_MONTHLY' && paymentPlan !== 'GLOBAL_MONTHLY')) {
       return res.status(400).json({
         ok: false,
         message: 'Choose 3 months or a full year.',
@@ -179,6 +183,8 @@ export const verifyWebhook = async (
     }
 
     const event = req.body;
+    // The Finance page's copy of fees, refunds and how it was paid. Runs on the side.
+    res.on('finish', () => noteWebhook(event));
 
     // Add Direct Debit handling
     if (event.event === 'direct_debit.authorization.created') {

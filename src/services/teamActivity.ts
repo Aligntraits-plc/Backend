@@ -23,7 +23,7 @@ import { ok } from './communityRules';
   Nothing is written for students, counsellors or university staff.
 */
 
-export const AREAS = ['Students', 'Courses', 'Review queue', 'Community', 'Team', 'Automate', 'Sign in', 'Partners', 'Content', 'Website', 'Requests'] as const;
+export const AREAS = ['Students', 'Courses', 'Review queue', 'Community', 'Team', 'Automate', 'Sign in', 'Partners', 'Content', 'Website', 'Requests', 'Finance'] as const;
 export type Area = (typeof AREAS)[number];
 const KEEP_DAYS = 365;
 
@@ -491,7 +491,8 @@ async function finish(req: Request, res: Response, ctx: Ctx, path: string, found
     await logActivity(actor, { area: found.rule.area, summary, link });
     return;
   }
-  if (/(^|\/)admin(\/|$)/.test(path)) {
+  // Finance writes its own entries, with names and amounts.
+  if (/(^|\/)admin(\/|$)/.test(path) && !path.startsWith('/admin/finance')) {
     await logActivity(actor, { area: 'Website', summary: `made a change in the admin panel (${req.method} ${path.slice(0, 120)})` });
   }
 }

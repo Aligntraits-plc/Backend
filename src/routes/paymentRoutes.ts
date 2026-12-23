@@ -7,7 +7,7 @@ import {
   // handlePaymentCallback,
 } from '../controllers/paymentController';
 import MessageResponse from '../types/messageResponse';
-import { adminLoginRequired } from '../middlewares/auth';
+import { superAdminLoginRequired } from '../middlewares/auth';
 
 const router = express.Router();
 
@@ -19,6 +19,7 @@ const router = express.Router();
 // // Webhook
 // router.post('/webhook', verifyPaymentWebhook);
 // Every payment ever made, with emails and references: admins only.
-router.get('/fetch/transaction', adminLoginRequired, getTransactionRecords);
+// Every student's payments: super admins only (23 Dec 2026). The Finance page has its own addresses.
+router.get('/fetch/transaction', superAdminLoginRequired, getTransactionRecords);
 
 export default router;

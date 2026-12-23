@@ -1,38 +1,25 @@
-# AlignTraits backend update (23 Dec 2026): launch fixes
+# AlignTraits backend, 23 December 2026: launch fixes and Finance
 
-Copy these files over the same paths in the backend repo and redeploy. It works with the website that is live now, so it can go up today. The website zip follows once the designs are approved. No new Railway settings and no database changes.
+Deploy this first, then the website zip.
 
-## Ally on reports
-- New reports and picks: Ally answers straight away instead of using up its limit on thinking first, has more room to write, and gets up to 20 seconds for a report and 12 for course picks (was 8).
-- If one part of Ally's answer can't be used, only that part comes from the template.
-- Reports already made are not rewritten.
-- The other Automate features had the same short limits and are fixed too. If ALLY_REPORT_TIMEOUT_MS is set on Railway, remove it.
+This zip also holds everything from aligntraits-backend-launch-2026-12-23.zip. If you have not deployed that one, skip it and use this one.
 
-## Payments
-- A payment is marked done and the plan switched on together, so a student can't pay and stay locked.
-- A failed payment no longer charges another saved card or a direct debit.
-- New: POST /monthly/payment/check { reference } tells the page after Paystack whether a payment is paid, waiting or failed, and switches the plan on if Paystack's notice is late. The current website doesn't use it yet.
+## How to use it
+1. Copy the src folder over your backend folder and replace the files.
+2. Push to GitHub as usual. Railway deploys it.
 
-## Security and privacy
-- Upload history sends only the names of staff.
-- Visitors and students get the course list without admission requirements, cut-offs and admin rules. Staff still get everything. GET /school/courses?short=1 is a smaller list for the search page.
-- Profile photos: images only, up to 5 MB.
-- The old /survey addresses are switched off.
-- Limits per network address are higher, because many students on one mobile network or in one school lab share an address. The 5 wrong codes and 1 hour sign in lock per email are unchanged.
+No new Railway settings. PAYSTACK_SECRET_KEY must be the live key, as it is today. The new tables are created when the server starts.
 
-## Files
-- src/controllers/monthlyPaymentCtl.ts
-- src/controllers/schoolController.ts
-- src/middlewares/rateLimit.ts
-- src/middlewares/uploads.ts
-- src/routes/authRoutes.ts
-- src/routes/careerPathRoutes.ts
-- src/routes/monthlyPaymentRoutes.ts
-- src/routes/schoolRoutes.ts
-- src/routes/surveryRoutes.ts
-- src/routes/userRoutes.ts
-- src/services/automation/allyReports.ts
-- src/services/automation/claude.ts
-- src/services/careerReport/careerReportService.ts
-- src/services/monthlyPaymentService.ts
-- src/services/schoolService.ts
+## What changed since the launch zip
+- Finance, for super admins only: payments, fees, refunds, money out, monthly statements and CSV downloads.
+- It reads Paystack when the page opens and every night. It cannot charge, refund or send money.
+- The first time you open Finance it reads up to 3 years of payments. That can take a minute or two.
+- Refunds made in Paystack show by themselves. A refunded payment no longer counts for a referral partner.
+- The old address that listed every student payment is now for super admins only.
+- No one can start a monthly plan any more, not even from an old page.
+- A short database problem no longer signs people out.
+- Finance has its own entries in Team activity.
+
+## Check after deploying
+1. Sign in as a super admin and open Finance once the website zip is live too.
+2. Compare last month's Money in with Paystack.

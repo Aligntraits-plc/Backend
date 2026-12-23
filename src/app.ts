@@ -16,6 +16,7 @@ import { startNewsSchedule } from './services/newsService';
 import { startAutomationSchedule } from './services/automation/service';
 import { activityMiddleware } from './services/teamActivity';
 import { startDeletionSchedule } from './services/accountDeletion';
+import { startFinanceSchedule } from './jobs/financeJob';
 
 require('dotenv').config();
 
@@ -56,6 +57,8 @@ startNewsSchedule();
 startAutomationSchedule();
 // Accounts whose 3 days are over are deleted every 10 minutes; old team activity goes daily.
 startDeletionSchedule();
+// Finance: reads Paystack every night (23 Dec 2026).
+startFinanceSchedule();
 
 app.use(middlewares.notFound);
 app.use(middlewares.errorHandler);
