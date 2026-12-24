@@ -19,6 +19,7 @@ import { getClientIp } from 'request-ip';
 import { PaymentPlan } from '@prisma/client';
 import { findAccountByEmail } from '../models/userModel';
 import { noteWebhook } from '../services/finance/paystackData';
+import { confirmGooglePurchaseService, googlePlayInfoService } from '../services/googlePlay';
 
 const ONE_TIME_PLAN_ON_SALE = false;
 // No monthly plan is sold, and Paystack has no subscriptions (checked with Tosin 23 Dec 2026).
@@ -488,3 +489,18 @@ export const addDirectDebitController = async (
 //     next(error);
 //   }
 // };
+
+/** Google Play (24 Dec 2026): whether the Play Store version may sell plans now. */
+export const googlePlayInfo = (req: Request, res: Response) => {
+  const r = googlePlayInfoService(req.user!.id);
+  res.status(r.status).json(r);
+};
+
+export const confirmGooglePurchase = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const r = await confirmGooglePurchaseService(req.user!.id, req.body || {});
+    res.status(r.status).json(r);
+  } catch (error) {
+    next(error);
+  }
+};

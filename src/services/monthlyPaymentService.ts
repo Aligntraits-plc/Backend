@@ -37,6 +37,8 @@ const PRICES: Record<PaymentPlan, number> = {
 */
 export const ACCESS_PLANS = { QUARTERLY: 3, YEARLY: 12 } as const; // months
 export type AccessPlan = keyof typeof ACCESS_PLANS;
+/** The same prices in naira, for Google Play (24 Dec 2026). */
+export const ACCESS_PRICES_NAIRA: Record<AccessPlan, number> = { QUARTERLY: PRICES.QUARTERLY / 100, YEARLY: PRICES.YEARLY / 100 };
 export const isAccessPlan = (p: unknown): p is AccessPlan => p === 'QUARTERLY' || p === 'YEARLY';
 // Card and bank transfer only (21 Dec 2026): no USSD, no Zap or other bank app options.
 const ACCESS_CHANNELS = ['card', 'bank_transfer'];
@@ -146,6 +148,15 @@ async function fulfilAccessPlan(transaction: { id?: string; reference: string; u
     }).catch((e) => console.error('Payment email failed:', e));
   }
   return { ok: true, status: 200, message: 'Payment verified and user updated', data: { reference: transaction.reference, status: 'success' } };
+}
+
+/**
+ * Switches on the plan of a payment already confirmed by Google Play (services/googlePlay.ts), the
+ * same way as a Paystack payment. Safe to repeat: the time is only added once.
+ */
+export async function applyAccessPlan(reference: string): Promise<{ ok: boolean; message: string }> {
+  const t = await db.transaction.findUnique({ where: { reference } });
+  return t && isAccessPlan(t.paymentPlan) ? fulfilAccessPlan(t, null) : { ok: false, message: 'Payment not found' };
 }
 
 // What one student pays on the Local plan, in naira. The school portal shows

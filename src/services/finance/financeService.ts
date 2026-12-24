@@ -551,14 +551,26 @@ export async function resendReceiptService(actor: Actor, reference: string) {
   return ok(null, `Receipt sent to ${u.email}.`);
 }
 
+/** Takes back the time a refunded payment bought. */
+async function takeBack(p: Pay) {
+  const e = await endWithout(p);
+  if (e && p.personId) await db.user.update({ where: { id: p.personId }, data: { payment_plan: (e.keep ? e.keep.plan : null) as any, payment_plan_expires_at: e.keep ? e.keep.to : new Date() } });
+  await db.$executeRawUnsafe(`UPDATE "finance_payments" SET "planEndedAt" = CURRENT_TIMESTAMP WHERE "reference" = $1 AND "planEndedAt" IS NULL`, p.reference);
+  return e;
+}
+
+/** Google Play refunds happen at Google, often by the student, so no one here presses End plan (24 Dec 2026). */
+export async function endAfterGoogleRefund(reference: string) {
+  const p = await one(reference);
+  if (p && p.kind === 'student' && p.state === 'refunded' && !p.planEndedAt) await takeBack(p);
+}
+
 /** After a full refund in Paystack: takes back the time that payment bought. Time from other payments stays. */
 export async function endPlanService(actor: Actor, reference: string) {
   const p = await one(reference);
   if (!p || p.kind !== 'student' || !p.personId) return fail(404, 'Payment not found.');
   if (p.state !== 'refunded') return fail(409, 'A plan can be ended here only after the payment is refunded in full.');
-  const e = await endWithout(p);
-  if (e) await db.user.update({ where: { id: p.personId }, data: { payment_plan: (e.keep ? e.keep.plan : null) as any, payment_plan_expires_at: e.keep ? e.keep.to : new Date() } });
-  await db.$executeRawUnsafe(`UPDATE "finance_payments" SET "planEndedAt" = CURRENT_TIMESTAMP WHERE "reference" = $1 AND "planEndedAt" IS NULL`, reference);
+  const e = await takeBack(p);
   if (!e) return ok(null, 'This plan has already ended.');
   await note(actor, `ended ${p.who}'s ${forLabel(p)} after a refund of ${naira(p.refunded)}`, openPay(reference), reference);
   return ok(null, e.keep ? `The refunded time is removed. Another payment keeps the plan on until ${dayLabel(e.keep.to, true)}.` : 'The plan has ended.');

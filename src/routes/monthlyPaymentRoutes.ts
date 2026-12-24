@@ -9,6 +9,8 @@ import {
   deleteCard,
   addCardController,
   addDirectDebitController,
+  googlePlayInfo,
+  confirmGooglePurchase,
 } from '../controllers/monthlyPaymentCtl';
 
 import { loginRequired } from '../middlewares/auth';
@@ -27,6 +29,11 @@ router.post('/webhook', verifyWebhook);
 
 // { reference } -> { state: 'paid' | 'waiting' | 'failed', plan }. No login: parents pay from the report link.
 router.post('/check', rateLimit({ max: 300, minutes: 10 }), checkPayment);
+
+// Google Play, for the Play Store version of the app (24 Dec 2026). GET says whether it is on.
+// POST { productId, purchaseToken } -> { state: 'paid' | 'waiting' | 'failed' }.
+router.get('/google', loginRequired, googlePlayInfo);
+router.post('/google/confirm', rateLimit({ max: 300, minutes: 10 }), loginRequired, confirmGooglePurchase);
 
 // Cancel user subscription
 router.post('/subscription/cancel', loginRequired, cancelSubscription);
