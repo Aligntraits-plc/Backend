@@ -452,7 +452,7 @@ export const searchSchoolsController = async (req: Request, res: Response) => {
 export const getCourseByIdController = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const course = await getCourseByIdService(id);
+    const course = await getCourseByIdService(id, isPanelStaff((req as any).user));
     if (!course) {
       return res.status(404).send({ error: 'Course not found' });
     }

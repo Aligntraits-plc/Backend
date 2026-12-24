@@ -1,5 +1,6 @@
 // routes/dashboardRoutes.ts
 import { Router } from 'express';
+import { staffLoginRequired } from '../middlewares/auth';
 import {
   getCoursesController,
   getCourseDetailsController,
@@ -7,6 +8,10 @@ import {
 } from '../controllers/dashboardController';
 
 const router = Router();
+
+// The website no longer uses these. Admin panel accounts only (24 December 2026): they gave every
+// course to anyone who asked.
+router.use(staffLoginRequired);
 
 // Get courses for the dashboard (with search and filtering)
 router.get('/courses', getCoursesController);

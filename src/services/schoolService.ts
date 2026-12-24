@@ -168,8 +168,8 @@ export const getAllSchoolsService = async () => {
 };
 
 export const getSchoolByIdService = async (id: string, staff = false) => {
-  // Visitors get the public course fields only (23 Dec 2026).
-  if (!staff) return db.school.findUnique({ where: { id }, include: { courses: { select: PUBLIC_COURSE } } });
+  // Everyone else gets the school without its course list (24 Dec 2026).
+  if (!staff) return db.school.findUnique({ where: { id } });
   return db.school.findUnique({ where: { id }, include: { courses: true } });
 };
 //
@@ -717,8 +717,17 @@ export const deleteCourseService = async (courseId: string, userId: string) => {
 //   }
 // };
 
-export const getCourseByIdService = async (id: string) => {
+export const getCourseByIdService = async (id: string, staff = false) => {
   try {
+    // Only admin panel accounts get the subjects, grades, cut-off and admin rules (24 Dec 2026).
+    // The eligibility page needs the names of the exams, nothing more.
+    if (!staff) {
+      const exams = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ExamType${i + 1}`, true]));
+      return await db.course.findUnique({
+        where: { id },
+        select: { ...PUBLIC_COURSE, ...exams, university: { select: { id: true, name: true, country: true, region: true, logo: true, websiteUrl: true } } },
+      });
+    }
     const course = await db.course.findUnique({
       where: { id },
       include: { university: true },

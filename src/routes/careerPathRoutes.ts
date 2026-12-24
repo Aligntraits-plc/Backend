@@ -21,6 +21,7 @@ import {
 import { myCourseMatchesService, resultsStatusService, mySavedCoursesService } from '../services/admission/courseMatchService';
 import { deletePredictedService, myPredictedService, savePredictedService } from '../services/admission/predictedResults';
 import { coursePageService, fundingInterestService, saveCourseService, unsaveCourseService } from '../services/admission/coursePageService';
+import { accountLimit } from '../middlewares/rateLimit';
 import { exploreCoursesService } from '../services/admission/exploreService';
 import { myCourseChangesService, seenCourseChangesService } from '../services/automation/courseChanges';
 // import MessageResponse from '../types/messageResponse';
@@ -115,8 +116,8 @@ router.delete('/predicted', loginRequired, handle((req) => deletePredictedServic
    DELETE /course-page/:id/funding    { type } */
 /* School tab, Explore courses (20 Dec 2026): search with filters and the student's chance.
    GET /explore?q=&field=&state=&type=federal,state,private&maxCost=&tier=safety,realistic,reach&partner=true&sort=chance|cost|ranking|name&page= */
-router.get('/explore', loginRequired, handle((req) => exploreCoursesService(me(req), req.query as Record<string, unknown>)));
-router.get('/course-page/:id', loginRequired, handle((req) => coursePageService(me(req), req.params.id)));
+router.get('/explore', loginRequired, accountLimit({ perDay: 1500, per10Minutes: 250 }), handle((req) => exploreCoursesService(me(req), req.query as Record<string, unknown>)));
+router.get('/course-page/:id', loginRequired, accountLimit({ perDay: 300, per10Minutes: 80 }), handle((req) => coursePageService(me(req), req.params.id)));
 router.post('/course-page/:id/save', loginRequired, handle((req) => saveCourseService(me(req), req.params.id, req.body || {})));
 router.delete('/course-page/:id/save', loginRequired, handle((req) => unsaveCourseService(me(req), req.params.id)));
 router.post('/course-page/:id/funding', loginRequired, handle((req) => fundingInterestService(me(req), req.params.id, req.body || {}, true)));

@@ -3,6 +3,7 @@ import {
   optionalLogin,
   adminContCrtorLoginRequired,
   adminLoginRequired,
+  staffLoginRequired,
 } from '../middlewares/auth';
 import {
   createCourseController,
@@ -46,18 +47,23 @@ router.post<{}, MessageResponse>(
   createCourseController
 );
 
+/*
+  AlignTraits data stays with AlignTraits (24 December 2026). The full lists are for admin panel
+  accounts only. Visitors get the public search page, 12 cards at a time, and never the subjects,
+  grades or cut-offs. Signed in students read a course through /career/course-page.
+*/
 // school
-router.get('/get/all', getAllSchoolsController);
+router.get('/get/all', staffLoginRequired, getAllSchoolsController);
 router.get('/get/:id', optionalLogin, getSchoolByIdController);
 
 // get a single course by ID
-router.get('/course/:id', getCourseByIdController); // Add this route
+router.get('/course/:id', rateLimit({ max: 300, minutes: 10 }), optionalLogin, getCourseByIdController);
 
 // get all courses
-router.get('/courses', rateLimit({ max: 120, minutes: 10 }), optionalLogin, getAllCoursesController); // ?short=1 for the search page
+router.get('/courses', staffLoginRequired, getAllCoursesController); // ?short=1 leaves out the long texts
 
 // the public search page: 12 courses at a time. A whole school can share one address, so the limit is roomy.
-router.get('/courses/search', rateLimit({ max: 900, minutes: 10 }), searchCoursesController);
+router.get('/courses/search', rateLimit({ max: 300, minutes: 10 }), searchCoursesController);
 
 // update course
 router.patch(
@@ -83,7 +89,7 @@ router.delete('/delete/:schoolId', adminLoginRequired, deleteSchoolsController);
 
 // search schools by location
 // router.get('/search/location/:location', searchSchoolsController);
-router.get('/search/location', searchSchoolsController);
+router.get('/search/location', staffLoginRequired, searchSchoolsController);
 
 // Content managers run uploads too, so they see the upload history.
 router.get('/get/all/history', adminContCrtorLoginRequired, getAllHistoryController);
