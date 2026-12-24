@@ -20,8 +20,8 @@
       minimum, far below what those departments take. The estimate is that minimum plus 100
       (Medicine, Dentistry) or 70 (the others). In the 14 course cut-offs published for 2026
       the usual gap was 100 and 70. None of the 14 was for Law, so Law is the least certain.
-    - when a course has its own published cut-off (jambCutOffMark), it is used as it is,
-      with no margin at all.
+    - when one of these courses has its own published cut-off (jambCutOffMark), it is used as it
+      is, with no margin at all. All other courses keep the margins above.
 */
 
 export const CHANCE_CAP = 95;
@@ -101,10 +101,11 @@ export function effectiveCutOff(input: {
   const demand = courseDemand(input.title);
   const isPrivate = String(input.schoolType || '').toUpperCase().includes('PRIVATE');
   const gap = isPrivate ? 0 : competitiveGap(input.title);
-  // A mark is the course's own only when it is the cut-off we show. Add Course fills in 160 by
-  // itself, so for Medicine, Nursing and the like a mark under 180 is taken as the school's minimum.
+  // Only the very competitive courses use their own published mark as it is. Every other course keeps
+  // the normal margin, published mark or not (Tosin, 24 Dec 2026). Add Course fills in 160 by itself,
+  // so a mark under 180 is taken as the school's minimum.
   const mark = Number(input.courseMark) || 0;
-  if (!isPrivate && mark > 0 && Math.round(mark) === Math.round(input.base) && (!gap || mark >= 180)) {
+  if (gap && mark >= 180 && Math.round(mark) === Math.round(input.base)) {
     return { cutOff: Math.min(400, Math.round(mark)), estimated: false, demand };
   }
   let course = demand === 'high' ? 40 : demand === 'medium' ? 20 : 0;
