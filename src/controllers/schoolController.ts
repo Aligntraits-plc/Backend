@@ -13,6 +13,7 @@ import {
   updateSchoolService,
   getCourseByIdService,
   getAllCoursesService,
+  searchCoursesService,
   getAllHistoryService,
   getAdminDashboardService,
 } from '../services/schoolService';
@@ -474,6 +475,16 @@ export const getAllCoursesController = async (req: Request, res: Response) => {
     res
       .status(500)
       .send({ error: 'An error occurred while fetching the courses' });
+  }
+};
+
+// The public search page, 12 courses at a time
+export const searchCoursesController = async (req: Request, res: Response) => {
+  try {
+    res.status(200).send(await searchCoursesService(req.query as Record<string, unknown>));
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ error: 'An error occurred while fetching the courses' });
   }
 };
 

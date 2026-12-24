@@ -1,6 +1,7 @@
 import { db } from '../../config/db';
 import { livePartnerCourses } from '../university/core';
 import { allCourses } from './catalogue';
+import { searchCourses } from './courseSearch';
 import { rankingOf, schoolDataFor } from './admissionDataService';
 import { hasJamb, paid, realExams, SCHOOL_TYPE, scoreCourses, yearOneCost } from './courseMatchService';
 import { getPredicted } from './predictedResults';
@@ -70,11 +71,9 @@ export async function exploreCoursesService(me: { id: string }, query: Record<st
     fieldNames(),
     stateNames(),
   ]);
-  const has = (text: string | null | undefined, part: string) => String(text || '').toLowerCase().includes(part.toLowerCase());
   const is = (text: string | null | undefined, whole: string) => String(text || '').trim().toLowerCase() === whole.toLowerCase();
-  const rows = courses.filter(
+  const rows = searchCourses(courses, q).filter(
     (c) =>
-      (!q || has(c.title, q) || has(c.university.name, q)) &&
       (!field || is(c.category?.name, field)) &&
       (!state || is(c.university.region, state)) &&
       (!types.length || types.includes(c.university.schoolType))
@@ -98,7 +97,8 @@ export async function exploreCoursesService(me: { id: string }, query: Record<st
   let results: 'real' | 'predicted' | null = null;
   let real: Awaited<ReturnType<typeof realExams>> = [];
   let predicted: Awaited<ReturnType<typeof getPredicted>> = null;
-  if (subscribed && pool.length) {
+  if (subscribed) {
+    // Also when nothing matched: "My chance" and the sort used to disappear from the page (24 Dec 2026).
     real = await realExams(me.id);
     predicted = hasJamb(real) ? null : await getPredicted(me.id);
     results = hasJamb(real) ? 'real' : predicted ? 'predicted' : null;

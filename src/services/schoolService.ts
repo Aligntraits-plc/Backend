@@ -838,6 +838,44 @@ export const getAllCoursesService = async (opts: { staff?: boolean; short?: bool
   }
 };
 
+/*
+  The public search page (24 Dec 2026): 12 cards at a time. It used to download every course to the
+  visitor's phone before showing one, which took 22 seconds once there were 10,157.
+*/
+const SEARCH_PAGE = 12;
+export const searchCoursesService = async (query: Record<string, unknown>) => {
+  const { allCourses } = require('./admission/catalogue') as typeof import('./admission/catalogue');
+  const { searchCourses } = require('./admission/courseSearch') as typeof import('./admission/courseSearch');
+  const text = (k: string) => (typeof query[k] === 'string' ? (query[k] as string).trim().slice(0, 120) : '');
+  const same = (a: unknown, b: string) => !b || String(a ?? '').trim().toLowerCase() === b.toLowerCase();
+  const category = Math.floor(Number(query.category)) || 0;
+  const page = Math.max(1, Math.min(5000, Math.floor(Number(query.page)) || 1));
+
+  const found = searchCourses(await allCourses(), text('q'), { states: true }).filter(
+    (c) =>
+      (!category || c.categoryId === category) &&
+      same(c.title, text('title')) &&
+      same(c.scholarship, text('scholarship')) &&
+      same(c.university.country, text('country')) &&
+      same(c.university.region, text('state'))
+  );
+  const time = (c: (typeof found)[number]) => c.updatedAt?.getTime() || 0;
+  // Newest change first, as before. The ID settles ties, so no course shows on two pages.
+  const ids = [...found]
+    .sort((a, b) => time(b) - time(a) || (a.id < b.id ? -1 : 1))
+    .slice((page - 1) * SEARCH_PAGE, page * SEARCH_PAGE)
+    .map((c) => c.id);
+  const rows = ids.length
+    ? await db.course.findMany({ where: { id: { in: ids } }, select: { ...SHORT_COURSE, university: { select: { name: true, country: true, region: true, logo: true } } } })
+    : [];
+  const byId = new Map(rows.map((c) => [c.id, c]));
+  const items = ids.flatMap((id) => {
+    const c = byId.get(id);
+    return c ? [{ ...c, objectives: c.objectives ? c.objectives.slice(0, 100) : c.objectives }] : [];
+  });
+  return { total: found.length, page, pageSize: SEARCH_PAGE, items };
+};
+
 export const getAllHistoryService = async () => {
   try {
     // Only the names shown in the table (23 Dec 2026): it used to send the whole account, with the

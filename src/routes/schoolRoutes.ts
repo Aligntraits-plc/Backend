@@ -16,6 +16,7 @@ import {
   updateSchoolController,
   getCourseByIdController,
   getAllCoursesController,
+  searchCoursesController,
   getAllHistoryController,
   getAdminDashboard,
 } from '../controllers/schoolController';
@@ -54,6 +55,9 @@ router.get('/course/:id', getCourseByIdController); // Add this route
 
 // get all courses
 router.get('/courses', rateLimit({ max: 120, minutes: 10 }), optionalLogin, getAllCoursesController); // ?short=1 for the search page
+
+// the public search page: 12 courses at a time. A whole school can share one address, so the limit is roomy.
+router.get('/courses/search', rateLimit({ max: 900, minutes: 10 }), searchCoursesController);
 
 // update course
 router.patch(
