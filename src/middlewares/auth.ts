@@ -5,6 +5,7 @@ import { NextFunction, Request, Response } from 'express';
 import { getUserById } from '../models/userModel';
 import { ADMINS, CONTENT_TEAM, PANEL_STAFF, STAFF_LOGIN, SUPER_ADMINS } from '../services/roles';
 import { noteSeen } from '../services/growthTables';
+import { loginEnded } from '../services/loginCutoff';
 
 dotenv.config();
 
@@ -21,12 +22,15 @@ const requireRoles =
     if (!authHeader) return res.status(401).send('Access denied, empty token');
 
     const token = authHeader.split(' ')[1] ?? '';
-    let verified: { userId: string };
+    let verified: { userId: string; iat?: number };
     try {
-      verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string };
+      verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string; iat?: number };
     } catch (err) {
       return res.status(400).send('Invalid token');
     }
+    // The password was changed on another device (25 Dec 2026).
+    if (loginEnded(verified)) return res.status(401).json({ ok: false, status: 401, code: 'SIGNED_OUT', message: 'Your password was changed. Please sign in again.' });
+    (req as any).loginAt = verified.iat;
     try {
       const user = await getUserById(verified.userId);
       if (!user) return res.status(404).send('User not found');
@@ -76,7 +80,8 @@ export const optionalLogin = async (req: Request, _res: Response, next: NextFunc
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return next();
   try {
-    const verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string };
+    const verified = jwt.verify(token, process.env.JWT_SECRET as string) as { userId: string; iat?: number };
+    if (loginEnded(verified)) return next();
     const user = await getUserById(verified.userId);
     if (user) req.user = user;
   } catch {

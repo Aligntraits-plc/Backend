@@ -61,7 +61,7 @@ const WORKSHOPS: { slug: string; title: string; subject?: string }[] = [
   { slug: 'post-utme-screening-step-by-step', title: 'Post-UTME Screening, Step by Step' },
 ];
 
-const courseSelect = {
+export const courseSelect = {
   id: true,
   title: true,
   programLevel: true,
@@ -90,7 +90,7 @@ const durationLabel = (n: number, period: string) => {
 const naira = (amount: number, currency: string) => (currency === 'NGN' && amount > 0 ? Math.round(amount) : null);
 
 /** The student's exams for one course: real results, or predicted ones built for its subjects. */
-async function examsFor(userId: string, req: ReturnType<typeof courseRequirements>) {
+export async function examsFor(userId: string, req: ReturnType<typeof courseRequirements>) {
   const real = await realExams(userId);
   if (hasJamb(real)) return { exams: real, mode: 'real' as const, predicted: null };
   const predicted = await getPredicted(userId);

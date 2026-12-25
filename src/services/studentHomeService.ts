@@ -14,6 +14,7 @@ import { fail, ok } from './communityRules';
 import { studentInsights, topByTier, Tier, TIERS, TIER_LABELS } from './studentInsights';
 import { siteUrl } from './rolesMail';
 import { studentReport } from './partnerSchoolService';
+import { reportOpened } from './notifications/events';
 
 type AnyUser = { id: string; role: string; firstname: string; lastname: string; email: string; payment_plan?: string | null; payment_plan_expires_at?: Date | null; region?: string | null };
 
@@ -182,6 +183,23 @@ export async function parentLinkService(user: AnyUser) {
   });
 }
 
+/*
+  "Preview the report" in the app opens the link in the phone's browser, where nobody is signed in. The
+  app says so first, so the student's own look does not count as the family opening it (25 Dec 2026).
+*/
+const previews = new Map<string, number>(); // account and link, until when
+export async function parentPreviewService(user: AnyUser, body: Record<string, unknown>) {
+  const token = String(body?.link || '').split('/').pop() || '';
+  try {
+    const p = jwt.verify(token.slice(0, 800), secret()) as { sub?: string; purpose?: string; iat?: number };
+    if (p.purpose === 'parent_report' && p.sub === user.id) previews.set(`${user.id}:${p.iat}`, Date.now() + 3 * 60 * 1000);
+    if (previews.size > 5000) previews.clear();
+  } catch {
+    // An old link: nothing to note.
+  }
+  return ok(null);
+}
+
 /** When a paid plan ends within 14 days it can be extended early: the new time is added (23 Dec 2026). */
 const canExtend = (u: { payment_plan?: string | null; payment_plan_expires_at?: Date | null } | null) =>
   !!u && (u.payment_plan === 'QUARTERLY' || u.payment_plan === 'YEARLY') && !!u.payment_plan_expires_at && u.payment_plan_expires_at.getTime() - Date.now() < 14 * 24 * 3600 * 1000;
@@ -217,14 +235,17 @@ export async function buildReport(userId: string) {
   };
 }
 
-export async function publicParentReportService(token: unknown) {
+export async function publicParentReportService(token: unknown, viewer?: { id: string; role: string }) {
   if (typeof token !== 'string' || token.length > 800) return fail(404, 'This report link is not valid.');
   try {
-    const payload = jwt.verify(token, secret()) as { sub?: string; purpose?: string };
+    const payload = jwt.verify(token, secret()) as { sub?: string; purpose?: string; iat?: number };
     if (payload.purpose !== 'parent_report' || !payload.sub) return fail(404, 'This report link is not valid.');
     await ensureRolesTables();
     const report = await buildReport(payload.sub);
     if (!report) return fail(404, 'This report is no longer available.');
+    // The bell in the app. Not when the student looks at their own link, and not for our team.
+    const own = (previews.get(`${payload.sub}:${payload.iat}`) || 0) > Date.now();
+    if (!own && (!viewer || (viewer.id !== payload.sub && viewer.role === 'USER'))) reportOpened(payload.sub, payload.iat || 0);
     return ok(report);
   } catch {
     return fail(404, 'This report link has expired. Ask for a new one.', { code: 'EXPIRED' });

@@ -16,7 +16,7 @@ import {
   CourseReportData,
 } from '../types/school-course-types';
 import { Currency, DurationPeriod, Prisma } from '@prisma/client';
-import { changedFields, recordCourseChange } from './automation/courseChanges';
+import { changedFields, recordCourseChange, valuesOf } from './automation/courseChanges';
 import { rulesOfRow, sameTitle, uploadMessage } from './bulk/bulkRules';
 
 // npm install @prisma/client@^5.19.1 prisma@^5.19.1
@@ -1425,7 +1425,7 @@ export const createBulkCoursesService = async (
     const k = keyOf(c.schoolId, c.title);
     already.set(k, [...(already.get(k) || []), c]);
   }
-  const changes: { id: string; fields: string[] }[] = [];
+  const changes: { id: string; fields: string[]; before: Record<string, unknown> }[] = [];
 
   for (let i = 0; i < courses.length; i += BATCH_SIZE) {
     const batch = courses.slice(i, i + BATCH_SIZE);
@@ -1437,7 +1437,7 @@ export const createBulkCoursesService = async (
           const batchSuccess: { id: string; title: string }[] = [];
           const batchUpdated: { id: string; title: string }[] = [];
           const batchSkipped: { id: string; title: string; message: string }[] = [];
-          const batchChanges: { id: string; fields: string[] }[] = [];
+          const batchChanges: { id: string; fields: string[]; before: Record<string, unknown> }[] = [];
           const batchFailures: (CreateCSVCourseData & { error: string })[] = [];
 
           for (const course of batch) {
@@ -1470,9 +1470,10 @@ export const createBulkCoursesService = async (
                   continue;
                 }
                 await tx.course.update({ where: { id: old.id }, data: rules as any });
+                const before = valuesOf(old);
                 Object.assign(old, rules);
                 batchUpdated.push({ id: old.id, title: old.title });
-                batchChanges.push({ id: old.id, fields });
+                batchChanges.push({ id: old.id, fields, before });
                 continue;
               }
 
@@ -1628,7 +1629,7 @@ export const createBulkCoursesService = async (
   }
 
   // Students who saved a course hear when its rules change, as with Update Admission Logic.
-  for (const c of changes) await recordCourseChange(c.id, c.fields, 'admin');
+  for (const c of changes) await recordCourseChange(c.id, c.fields, 'admin', c.before);
 
   // Batch create failure logs
   if (failedCourses.length > 0) {

@@ -13,6 +13,8 @@ import { ensureRolesTables } from './rolesTables';
 import { photosFor } from './profilePhotoService';
 import { checkStudentMessage, cleanBody, displayName, fail, initialsOf, ok, rateLimit } from './communityRules';
 import { badgesFor } from './communityBadges';
+import { chatAccepted, chatInvite, chatMessage } from './notifications/events';
+import { markSeen } from './notifications/store';
 
 type AnyUser = { id: string; role?: string | null; firstname?: string | null; lastname?: string | null; emailVerified?: Date | null };
 
@@ -102,14 +104,17 @@ export async function inviteClassmateService(user: AnyUser, otherId: unknown) {
       if (existing.requestedById === user.id) return ok({ threadId: existing.id, status: 'sent' }, 'Invitation already sent');
       // They invited me first: inviting back accepts.
       await db.directThread.update({ where: { id: existing.id }, data: { status: 'accepted', acceptedAt: new Date() } });
+      chatAccepted(otherId, displayName(user), existing.id);
       return ok({ threadId: existing.id, status: 'accepted' }, `You and ${other.firstname} can now chat`);
     }
     // Declined before: only the person who declined can restart it, so invites cannot be repeated to pressure someone.
     if (existing.requestedById === user.id) return fail(409, `${other.firstname} declined your invitation.`, { code: 'DECLINED' });
     await db.directThread.update({ where: { id: existing.id }, data: { status: 'pending', requestedById: user.id, acceptedAt: null } });
+    chatInvite(otherId, displayName(user), existing.id);
     return ok({ threadId: existing.id, status: 'sent' }, `Invitation sent to ${other.firstname}`, 201);
   }
   const row = await db.directThread.create({ data: { ...key, requestedById: user.id } });
+  chatInvite(otherId, displayName(user), row.id);
   return ok({ threadId: row.id, status: 'sent' }, `Invitation sent to ${other.firstname}`, 201);
 }
 
@@ -129,6 +134,8 @@ export async function respondInviteService(user: AnyUser, id: unknown, accept: u
     where: { id: t.id },
     data: accept ? { status: 'accepted', acceptedAt: new Date() } : { status: 'declined' },
   });
+  void markSeen(user.id, `chat:${t.id}`);
+  if (accept) chatAccepted(otherOf(t, user.id), displayName(user), t.id);
   return ok({ threadId: updated.id, status: updated.status }, accept ? 'Invitation accepted' : 'Invitation declined');
 }
 
@@ -183,6 +190,7 @@ export async function threadMessagesService(user: AnyUser, id: unknown, query: {
       : [];
   if (t.status === 'accepted') {
     await db.directThread.update({ where: { id: t.id }, data: { [myReadField(t, user.id)]: new Date() } });
+    void markSeen(user.id, `chat:${t.id}`);
   }
   const [mine, theirs] = await Promise.all([liveSchoolOf(user.id), liveSchoolOf(otherId)]);
   const canSend = t.status === 'accepted' && !!mine && mine.id === theirs?.id;
@@ -219,6 +227,9 @@ export async function sendDirectMessageService(user: AnyUser, id: unknown, rawBo
   const now = new Date();
   const row = await db.directMessage.create({ data: { threadId: t.id, userId: user.id, body } });
   await db.directThread.update({ where: { id: t.id }, data: { lastMessageAt: now, [myReadField(t, user.id)]: now } });
+  // Not while the other student has the chat open.
+  const theyRead = (t as any)[myReadField(t, otherOf(t, user.id))] as Date | null;
+  if (!theyRead || theyRead < new Date(now.getTime() - 20 * 1000)) chatMessage(otherOf(t, user.id), displayName(user), t.id);
   return ok({ id: row.id, body: row.body, mine: true, createdAt: row.createdAt }, 'Sent', 201);
 }
 

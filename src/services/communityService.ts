@@ -22,6 +22,7 @@ import { ensureRolesTables } from './rolesTables';
 import { isAdmin } from './roles';
 import { schoolIdOf } from './partnerSchoolService';
 import { directUnreadCount } from './directChatService';
+import { markSeen } from './notifications/store';
 
 /*
   Community for students: public channels, a private conversation with the
@@ -540,6 +541,7 @@ export async function channelMessagesService(
   });
   if (membership) {
     await db.communityMembership.update({ where: { id: membership.id }, data: { lastReadAt: new Date() } });
+    if (!after) void markSeen(user.id, 'posts');
   }
 
   const looks = await looksOf([...rows, ...pinned]);
@@ -714,6 +716,7 @@ export async function teamMessagesService(user: AnyUser, query: { after?: unknow
         })
       ).reverse();
   await db.communityTeamThread.update({ where: { id: thread.id }, data: { studentReadAt: new Date() } });
+  void markSeen(user.id, 'team');
   const flag = (await getFlags([thread.id]).catch(() => ({}) as Record<string, any>))[thread.id];
   const photos = await photosFor(rows.map((r) => r.senderId));
   return ok({ messages: rows.map((r) => presentTeamMessage(r, photos)), serverTime: new Date(), ally: { on: allyOn, withTeam: flag?.status === 'team' } });

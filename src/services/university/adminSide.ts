@@ -15,6 +15,7 @@
 */
 import crypto from 'crypto';
 import { db } from '../../config/db';
+import { recordCourseChange } from '../automation/courseChanges';
 import { fail, ok } from '../communityRules';
 import { createUniversityInvite, resendUniversityInvite } from '../inviteService';
 import { sendNotice, siteUrl } from '../rolesMail';
@@ -235,13 +236,16 @@ export async function adminReviewCourseService(actor: Actor, id: string, courseI
   const u = await db.partnerUniversity.findUnique({ where: { id } });
   const catalogueId = typeof body?.catalogueCourseId === 'string' && body.catalogueCourseId ? body.catalogueCourseId : c.courseId;
   if (!catalogueId) return fail(400, 'Pick the catalogue course this is, so students are matched on its requirements.', { fields: { catalogueCourseId: 'Pick the catalogue course.' } });
-  const cat = await db.course.findUnique({ where: { id: catalogueId }, select: { id: true, schoolId: true } });
+  const cat = await db.course.findUnique({ where: { id: catalogueId }, select: { id: true, schoolId: true, price: true, currency: true } });
   if (!cat || (u?.schoolId && cat.schoolId !== u.schoolId)) return fail(400, "Pick a course from this university's catalogue entry.", { fields: { catalogueCourseId: "Pick a course from this university's catalogue entry." } });
   const clash = await db.uniCourse.findFirst({ where: { courseId: catalogueId, id: { not: courseId }, status: { in: ['LIVE', 'PAUSED', 'IN_REVIEW'] } } });
   if (clash) return fail(409, 'Another partner listing already uses that catalogue course.');
   // The fee the university gave becomes the catalogue's yearly price (tuition plus compulsory fees).
   const yearly = (c.tuition ?? 0) + (c.otherFees ?? 0);
-  if (yearly > 0 && body?.updatePrice !== false) await db.course.update({ where: { id: catalogueId }, data: { price: yearly, currency: 'NGN' } });
+  if (yearly > 0 && body?.updatePrice !== false) {
+    await db.course.update({ where: { id: catalogueId }, data: { price: yearly, currency: 'NGN' } });
+    if (Number(cat.price) !== yearly) await recordCourseChange(catalogueId, ['price'], 'admin', cat); // students who saved it hear the new fee
+  }
   const row = await db.uniCourse.update({
     where: { id: courseId },
     data: { courseId: catalogueId, status: c.status === 'IN_REVIEW' ? 'LIVE' : c.status, pending: false, reviewNote: null, reviewedAt: new Date(), reviewedById: actor.id },

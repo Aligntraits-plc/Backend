@@ -4,6 +4,7 @@ import {
   createGoogleLoginCode,
   exchangeGoogleLoginCodeService,
 } from '../services/googleAuthService';
+import { signedIn } from '../services/notifications/events';
 
 const googleAuthCallback = async (
   req: Request,
@@ -31,7 +32,8 @@ const exchangeGoogleLoginCode = async (
   next: NextFunction
 ) => {
   try {
-    const result = await exchangeGoogleLoginCodeService(req.body?.code);
+    const result: any = await exchangeGoogleLoginCodeService(req.body?.code);
+    if (result.ok) signedIn(result.data?.token, req);
     res.status(result.status).json(result);
   } catch (error) {
     next(error);

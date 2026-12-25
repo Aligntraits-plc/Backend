@@ -1,0 +1,31 @@
+import express from 'express';
+import { loginRequired } from '../middlewares/auth';
+import { handle, me } from './handle';
+import {
+  listNotificationsService,
+  notificationSettingsService,
+  readNotificationsService,
+  removeNotificationService,
+  saveNotificationSettingsService,
+  unreadCountService,
+} from '../services/notifications/store';
+
+/*
+  The bell (25 Dec 2026). Every route is for the signed-in student's own notifications.
+    GET    /notifications?group=&before=     newest first, 40 at a time
+    GET    /notifications/count              the number on the bell
+    POST   /notifications/read               { ids } or { all: true, group? }
+    GET    /notifications/settings           which groups are on
+    PUT    /notifications/settings           { groups: { dates: false }, posts: true }
+    DELETE /notifications/:id                remove one from the list
+*/
+const router = express.Router();
+
+router.get('/', loginRequired, handle((req) => listNotificationsService(me(req), req.query)));
+router.get('/count', loginRequired, handle((req) => unreadCountService(me(req))));
+router.post('/read', loginRequired, handle((req) => readNotificationsService(me(req), req.body || {})));
+router.get('/settings', loginRequired, handle((req) => notificationSettingsService(me(req))));
+router.put('/settings', loginRequired, handle((req) => saveNotificationSettingsService(me(req), req.body || {})));
+router.delete('/:id', loginRequired, handle((req) => removeNotificationService(me(req), req.params.id)));
+
+export default router;

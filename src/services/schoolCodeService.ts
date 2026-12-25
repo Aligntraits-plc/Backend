@@ -8,6 +8,7 @@ import { createUser, getUserByEmail } from '../models/userModel';
 import { ensureSchoolCodeTables } from './schoolCodeTables';
 import { ensureRolesTables } from './rolesTables';
 import { linkStudentToSchool } from './partnerSchoolService';
+import { schoolCodeAdded, schoolCodeEnded } from './notifications/events';
 
 // No 0, O, 1, I or L, so codes are easy to read out and type.
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -334,6 +335,7 @@ export async function redeemSchoolCodeService({
   }
 
   wrongByPerson.delete(person);
+  schoolCodeAdded(account.id, row.schoolName, row.expiresAt);
   await linkCodeSchool(row.partnerSchoolId, account.id);
   return success(`You're covered by ${row.schoolName}.`);
 }
@@ -386,6 +388,7 @@ export async function applySchoolSeat(partnerSchoolId: string, userId: string) {
           },
         });
       });
+      schoolCodeAdded(userId, row.schoolName, row.expiresAt);
       return true;
     } catch (error) {
       if (error instanceof SeatsFullError) continue;
@@ -426,6 +429,7 @@ export async function revokeSchoolCoverage(partnerSchoolId: string, userId: stri
     // The seat goes back to the code while the code is still live.
     await tx.$executeRaw`UPDATE "school_codes" SET "used" = GREATEST("used" - 1, 0) WHERE "id" = ${latest.codeId} AND "expiresAt" > NOW()`;
   });
+  if (coveredByThisCode) schoolCodeEnded(userId);
   return coveredByThisCode;
 }
 

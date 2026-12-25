@@ -1,5 +1,7 @@
 // import { sendAdminSetupEmail } from './mailService'; // Import your email service
 import bcrypt from 'bcryptjs';
+import { endOtherLogins } from './loginCutoff';
+import { passwordChanged } from './notifications/events';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { z } from 'zod';
@@ -610,6 +612,8 @@ const resetPasswordService = async ({
         ],
       };
     }
+    await endOtherLogins(user.id); // every phone and browser signs in again
+    passwordChanged(user.id);
 
     return {
       status: 200,
@@ -1101,6 +1105,7 @@ const addPasswordAfterEligibiltyService = async ({
     });
     await deleteEmailVerificationToken(email);
     await clearFailures(email);
+    await endOtherLogins(user.id);
 
     // Log them straight in, so they land on their results without a second step.
     const loginToken = jwt.sign(

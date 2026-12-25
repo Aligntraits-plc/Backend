@@ -4,6 +4,7 @@ import { ensureCommunity, presentEvent, presentTeamMessage } from './communitySe
 import { notifyEventCancelled, sendTeamReplyEmail } from './communityMail';
 import { photosFor } from './profilePhotoService';
 import { cleanBody, displayName, fail, initialsOf, isHttpUrl, ok } from './communityRules';
+import { eventMoved, teamReplied } from './notifications/events';
 
 /*
   Admin side of Community: events, channels, moderation and the team inbox.
@@ -147,6 +148,7 @@ export async function adminUpdateEventService(id: string, input: EventInput) {
   // If the time moved, send reminders again for the new time.
   if (d.startsAt && d.startsAt.getTime() !== existing.startsAt.getTime()) {
     await db.communityEventReminder.updateMany({ where: { eventId: id }, data: { dayEmailAt: null, hourEmailAt: null } });
+    if (row.status === 'SCHEDULED' && row.startsAt > new Date()) eventMoved(row);
   }
   if (d.status === 'CANCELLED' && existing.status !== 'CANCELLED') {
     notifyEventCancelled(id).catch((e) => console.error('Could not email the cancellation:', e));
@@ -430,6 +432,7 @@ export async function adminInboxReplyService(admin: Admin, threadId: string, raw
   });
   await db.communityTeamThread.update({ where: { id: threadId }, data: { lastMessageAt: now, staffReadAt: now } });
   await clearFlag(threadId).catch(() => undefined); // a person answered: no longer waiting for the team
+  if (thread.studentReadAt < new Date(now.getTime() - 20 * 1000)) teamReplied(thread.userId); // not while the chat is open
   // Let the student know by email, unless they have the conversation open right now.
   if (thread.studentReadAt < new Date(now.getTime() - 2 * 60 * 1000)) {
     sendTeamReplyEmail(thread.user).catch((e) => console.error('Could not email the team reply:', e));

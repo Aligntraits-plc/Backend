@@ -11,7 +11,8 @@
   or "Not now". Nothing else about the course page changes.
 
   Tables (made here when missing):
-    course_changes      id, courseId, fields (text, comma list), source, changedAt
+    course_changes      id, courseId, fields (text, comma list), source, changedAt, before (the old
+                        values, for the app's What changed page), toldAt (students notified)
     course_suggestions  userId, courseId, suggestedAt (one row per pair, kept fresh)
     course_change_seen  userId, seenAt
 */
@@ -31,6 +32,8 @@ export function ensureCourseChangeTables(): Promise<void> {
         "changedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT "course_changes_pkey" PRIMARY KEY ("id")
       )`);
+      await db.$executeRawUnsafe(`ALTER TABLE "course_changes" ADD COLUMN IF NOT EXISTS "before" TEXT`);
+      await db.$executeRawUnsafe(`ALTER TABLE "course_changes" ADD COLUMN IF NOT EXISTS "toldAt" TIMESTAMP(3)`);
       await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "course_changes_course" ON "course_changes" ("courseId", "changedAt")`);
       await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "course_suggestions" (
         "userId" TEXT NOT NULL,
@@ -62,18 +65,30 @@ export const CHANGE_LABEL: Record<string, string> = {
   olevel: "O'level requirements",
 };
 
-/** Records a change. Never throws: a failed note must not undo the course update. */
-export async function recordCourseChange(courseId: string, fields: string[], source: 'automate' | 'admin') {
-  const watched = fields.filter((f) => (WATCHED_FIELDS as readonly string[]).includes(f));
+/** The closing date of a partner university's course. Kept apart, because the website's note does not mention it. */
+export const CLOSING_DATE = 'closesOn';
+
+/** The values of a course that a change can touch, to keep beside the change. */
+export function valuesOf(course: Record<string, any>) {
+  const out: Record<string, unknown> = {};
+  for (const k of ['price', 'currency', 'acceptanceFee', 'acceptanceFeeCurrency', 'jambCutOffMark']) if (k in course) out[k] = course[k] ?? null;
+  for (let i = 1; i <= 10; i++) for (const k of [`ExamType${i}`, `ExamType${i}Subjects`, `ExamType${i}SubGrades`]) if (k in course) out[k] = course[k] ?? null;
+  return out;
+}
+
+/** Records a change, with the old values. Never throws: a failed note must not undo the course update. */
+export async function recordCourseChange(courseId: string, fields: string[], source: 'automate' | 'admin', before?: Record<string, any>) {
+  const watched = fields.filter((f) => f === CLOSING_DATE || (WATCHED_FIELDS as readonly string[]).includes(f));
   if (!watched.length) return;
   try {
     await ensureCourseChangeTables();
     await db.$executeRawUnsafe(
-      `INSERT INTO "course_changes" ("id", "courseId", "fields", "source") VALUES ($1, $2, $3, $4)`,
+      `INSERT INTO "course_changes" ("id", "courseId", "fields", "source", "before") VALUES ($1, $2, $3, $4, $5)`,
       crypto.randomUUID(),
       courseId,
       watched.join(','),
       source,
+      before ? JSON.stringify(fields.includes(CLOSING_DATE) ? before : valuesOf(before)) : null,
     );
   } catch (e) {
     console.error('[course-changes] could not record a change', e);
@@ -118,7 +133,7 @@ export async function noteSuggested(userId: string, courseIds: string[]) {
   }
 }
 
-type ChangedRow = { courseId: string; changedAt: Date; fields: string };
+type ChangedRow = { courseId: string; changedAt: Date; firstAt: Date; fields: string };
 
 /**
   Courses this student follows that changed after they started following them and after
@@ -135,9 +150,9 @@ export async function changedForStudent(userId: string, onlyCourseId?: string) {
        ) f GROUP BY "courseId"
      ),
      seen AS (SELECT COALESCE((SELECT "seenAt" FROM "course_change_seen" WHERE "userId" = $1), TIMESTAMP '1970-01-01') AS "seenAt")
-     SELECT c."courseId", MAX(c."changedAt") AS "changedAt", STRING_AGG(DISTINCT c."fields", ',') AS "fields"
+     SELECT c."courseId", MAX(c."changedAt") AS "changedAt", MIN(c."changedAt") AS "firstAt", STRING_AGG(DISTINCT c."fields", ',') AS "fields"
        FROM "course_changes" c JOIN follows f ON f."courseId" = c."courseId", seen s
-      WHERE c."changedAt" > f."since" AND c."changedAt" > s."seenAt" ${onlyCourseId ? 'AND c."courseId" = $2' : ''}
+      WHERE c."fields" <> '${CLOSING_DATE}' AND c."changedAt" > f."since" AND c."changedAt" > s."seenAt" ${onlyCourseId ? 'AND c."courseId" = $2' : ''}
       GROUP BY c."courseId"
       ORDER BY MAX(c."changedAt") DESC`,
     ...(onlyCourseId ? [userId, onlyCourseId] : [userId]),
@@ -145,6 +160,7 @@ export async function changedForStudent(userId: string, onlyCourseId?: string) {
   return rows.map((r) => ({
     courseId: r.courseId,
     changedAt: new Date(r.changedAt).toISOString(),
+    since: new Date(r.firstAt).toISOString(), // where the app's What changed page starts
     fields: [...new Set(String(r.fields || '').split(',').filter(Boolean))],
   }));
 }

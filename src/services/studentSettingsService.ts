@@ -10,7 +10,7 @@ import { myRecord } from './academicRecordStore';
 import { ensureSettingsTables } from './settingsTables';
 import { photoOf } from './profilePhotoService';
 import { fail, ok } from './communityRules';
-import { NIGERIAN_STATES, nigerianState, normaliseNigerianPhone } from './formsService';
+import { NIGERIAN_STATES, nigerianState, normalisePhone } from './formsService';
 
 type AnyUser = { id: string; role: string; firstname: string; lastname: string; email: string };
 
@@ -204,11 +204,15 @@ export async function saveStudentProfileService(me: AnyUser, body: Record<string
   const stateLive = pick(nigerianState(body.stateLive) || (/^nigeria$/i.test(text(body.stateLive, 60)) ? '' : body.stateLive), NIGERIAN_STATES, 'stateLive', 'a state');
   const guardianRelation = pick(body.guardianRelation, RELATIONS, 'guardianRelation', 'a relationship');
 
+  // Any country (25 Dec 2026): sign up always allowed it, but this page only took Nigerian numbers, so
+  // a student with another number could not save anything here. A number already saved is never refused.
+  const saved = await Promise.all([db.user.findUnique({ where: { id: me.id }, select: { contactNumber: true } }), db.studentSettings.findUnique({ where: { userId: me.id }, select: { guardianPhone: true, guardian2Phone: true } })]);
+  const savedPhone: Record<string, string | null | undefined> = { phone: saved[0]?.contactNumber, guardianPhone: saved[1]?.guardianPhone, guardian2Phone: saved[1]?.guardian2Phone };
   const phoneOf = (v: unknown, key: string) => {
     const t = text(v, 30);
     if (!t) return null;
-    const n = normaliseNigerianPhone(t);
-    if (!n) errors[key] = 'Enter a Nigerian phone number, for example 0803 555 0142.';
+    const n = normalisePhone(t) || (t === text(savedPhone[key], 30) ? t : null);
+    if (!n) errors[key] = 'Enter a Nigerian phone number, for example 0803 555 0142. For another country, start with + and the country code.';
     return n;
   };
   const phone = phoneOf(body.phone, 'phone');

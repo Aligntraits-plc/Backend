@@ -23,6 +23,7 @@ import { deletePredictedService, myPredictedService, savePredictedService } from
 import { coursePageService, fundingInterestService, saveCourseService, unsaveCourseService } from '../services/admission/coursePageService';
 import { accountLimit } from '../middlewares/rateLimit';
 import { exploreCoursesService } from '../services/admission/exploreService';
+import { courseChangePageService } from '../services/admission/courseChangePage';
 import { myCourseChangesService, seenCourseChangesService } from '../services/automation/courseChanges';
 // import MessageResponse from '../types/messageResponse';
 interface WetrocloudResponse {
@@ -103,6 +104,8 @@ router.get('/results-status', loginRequired, handle((req) => resultsStatusServic
 router.get('/saved-courses', loginRequired, handle((req) => mySavedCoursesService(me(req))));
 /* "This course changed" note (22 Dec 2026): courses the student saved or was suggested that changed. */
 router.get('/changes', loginRequired, handle((req) => myCourseChangesService(me(req))));
+// What changed on one saved course, before and now (25 December 2026, for the app)
+router.get('/changes/course/:courseId', loginRequired, handle((req) => courseChangePageService(me(req), req.params.courseId, req.query.since)));
 router.post('/changes/seen', loginRequired, handle((req) => seenCourseChangesService(me(req))));
 router.get('/predicted', loginRequired, handle((req) => myPredictedService(me(req))));
 router.post('/predicted', loginRequired, handle((req) => savePredictedService(me(req), req.body || {})));

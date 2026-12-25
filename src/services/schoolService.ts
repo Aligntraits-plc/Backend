@@ -436,7 +436,7 @@ export const updateCourseService = async ({
       },
     });
     // Students who saved or were suggested this course hear that it changed (22 Dec 2026).
-    await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin');
+    await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin', existingCourse as any);
     // Team activity: the sentence with the old and new tuition or cut-off.
     noteCourseEdit(existingCourse as any, updatedCourse as any);
 

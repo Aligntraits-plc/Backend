@@ -10,6 +10,8 @@ import {
   getUserActivityHistory,
 } from '../services/userServices';
 import { uploadProfilePicService } from '../services/uploadServices';
+import { endOtherLogins } from '../services/loginCutoff';
+import { passwordChanged } from '../services/notifications/events';
 import { nigerianState } from '../services/formsService';
 import { getUserByEmail } from '../models/userModel';
 import { Gender } from '@prisma/client';
@@ -201,7 +203,10 @@ export const updateUserPassword = async (
       newPassword,
       confirmPassword
     );
-    console.log('Service result:', result);
+    if (result.ok) {
+      await endOtherLogins(userId, req); // this device stays signed in
+      passwordChanged(userId);
+    }
     res.status(result.status).json(result);
   } catch (error) {
     console.error('Controller error:', error);

@@ -2,6 +2,7 @@ import { db } from '../config/db';
 import { sendMail } from './mailServices';
 import { ensureCommunity } from './communityService';
 import { mapLinkFor } from './communityRules';
+import { eventCancelled, eventSoon } from './notifications/events';
 
 /*
   Community emails: event reminders (a day before and an hour before), event
@@ -204,6 +205,7 @@ export async function runCommunityReminders(now = new Date()) {
         data: { [s.field]: new Date(), ...(s.stage === 'hour' ? { dayEmailAt: r.dayEmailAt ?? new Date() } : {}) },
       });
       if (claimed.count !== 1) continue;
+      eventSoon(r.userId, r.event, s.stage, now); // the bell in the app
       try {
         await sendReminderEmail(r.user, r.event, s.stage, now);
         sent += 1;
@@ -224,6 +226,7 @@ export async function notifyEventCancelled(eventId: string) {
   if (!event) return 0;
   let sent = 0;
   for (const r of event.reminders) {
+    eventCancelled(r.userId, event);
     try {
       await sendCancelledEmail(r.user, event);
       sent += 1;

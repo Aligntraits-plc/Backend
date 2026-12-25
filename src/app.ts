@@ -20,6 +20,8 @@ import { startFinanceSchedule } from './jobs/financeJob';
 import { healthMiddleware, startSystemWatch } from './services/systemHealth';
 import { startPlanReminders } from './services/planReminders';
 import { ensureSpeedIndexes } from './services/speedIndexes';
+import { startLoginCutoffs } from './services/loginCutoff';
+import { startNotifications } from './services/notifications/schedule';
 
 require('dotenv').config();
 
@@ -67,6 +69,9 @@ startFinanceSchedule();
 // System page and its emails, plan reminders, and indexes that keep pages fast (23 Dec 2026).
 startSystemWatch();
 startPlanReminders();
+// A changed password signs out other devices, and the bell in the app (25 Dec 2026).
+startLoginCutoffs();
+startNotifications();
 ensureSpeedIndexes().catch(() => undefined);
 
 app.use(middlewares.notFound);

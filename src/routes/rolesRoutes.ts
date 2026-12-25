@@ -3,6 +3,7 @@ import {
   adminLoginRequired,
   counsellorLoginRequired,
   loginRequired,
+  optionalLogin,
   adminContCrtorLoginRequired,
 } from '../middlewares/auth';
 import { getStudentSettingsService, saveAcademicDetailsService, saveStudentAcademicsService, saveStudentProfileService } from '../services/studentSettingsService';
@@ -72,6 +73,7 @@ import {
 import {
   parentLinkService,
   publicParentReportService,
+  parentPreviewService,
   parentCoursesService,
   parentUnlockService,
   removeApplicationService,
@@ -187,6 +189,7 @@ router.post('/student/applications', loginRequired, handle((req) => saveApplicat
 router.patch('/student/applications', loginRequired, handle((req) => saveApplicationService(me(req), req.body || {})));
 router.delete('/student/applications/:id', loginRequired, handle((req) => removeApplicationService(me(req), req.params.id)));
 router.get('/student/parent-link', loginRequired, handle((req) => parentLinkService(me(req))));
+router.post('/student/parent-link/preview', loginRequired, handle((req) => parentPreviewService(me(req), req.body || {})));
 
 /* ---------- Student: Profile and settings ---------- */
 router.get('/student/settings', loginRequired, handle((req) => getStudentSettingsService(me(req))));
@@ -209,7 +212,7 @@ router.get('/workshops/admin/interest', adminContCrtorLoginRequired, handle(() =
 router.get('/workshops', loginRequired, handle((req) => listWorkshopsService(me(req))));
 router.get('/workshops/:slug', loginRequired, handle((req) => getWorkshopService(me(req), req.params.slug)));
 router.put('/workshops/:slug/notify', loginRequired, handle((req) => notifyWorkshopService(me(req), req.params.slug, req.body?.on)));
-router.get('/reports/parent/:token', handle((req) => publicParentReportService(req.params.token)));
+router.get('/reports/parent/:token', optionalLogin, handle((req) => publicParentReportService(req.params.token, me(req))));
 router.get('/reports/parent/:token/courses', handle((req) => parentCoursesService(req.params.token, req.query.career)));
 router.post('/reports/parent/:token/unlock', handle((req) => parentUnlockService(req.params.token, req.body || {})));
 

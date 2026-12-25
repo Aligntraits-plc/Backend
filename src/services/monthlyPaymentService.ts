@@ -8,6 +8,7 @@ import { getCountryByIp } from '../lib/getCountryByIp';
 import { addMonths } from 'date-fns'; // Add this library for precise month addition
 import { sendMail } from './mailServices';
 import { DebitTransactionStatus } from '../types/school-course-types';
+import { planPaid } from './notifications/events';
 
 const paystack = Paystack(process.env.PAYSTACK_SECRET_KEY || '');
 
@@ -104,6 +105,16 @@ export const initializeAccessPlan = async (opts: { userId: string; plan: AccessP
   }
 };
 
+/** Paystack hands back what we sent with the payment, as an object or as text. */
+const paidByParent = (raw: unknown) => {
+  try {
+    const m: any = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return m?.paidBy === 'parent';
+  } catch {
+    return false;
+  }
+};
+
 /** Paystack confirmed an access plan payment: switch the plan on once (the webhook can arrive twice). */
 async function fulfilAccessPlan(transaction: { id?: string; reference: string; userId: string; paymentPlan: PaymentPlan; status: TransactionStatus }, verification: any) {
   if (transaction.status === TransactionStatus.SUCCESS) {
@@ -132,6 +143,7 @@ async function fulfilAccessPlan(transaction: { id?: string; reference: string; u
   if (!done) return { ok: true, status: 200, message: 'Already applied', data: { reference: transaction.reference, status: 'success' } };
   const { current, expiresAt } = done;
   if (current) {
+    planPaid(transaction.userId, { reference: transaction.reference, plan, ends: expiresAt, naira: ACCESS_PRICES_NAIRA[plan], byParent: paidByParent(verification?.data?.metadata) });
     const host = process.env.WEBSITE_URL || 'https://aligntraits.com';
     await sendMail({
       from: 'AlignTraits <no-reply@aligntraits.com>',

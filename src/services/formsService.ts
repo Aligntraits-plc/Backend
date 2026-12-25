@@ -62,6 +62,17 @@ export function normaliseNigerianPhone(raw: unknown): string | null {
   return /^[789]\d{9}$/.test(digits) ? `+234${digits}` : null;
 }
 
+/** A Nigerian number typed any way, or a number from another country written with + and its code. */
+export function normalisePhone(raw: unknown): string | null {
+  const nigerian = normaliseNigerianPhone(raw);
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim().replace(/^00/, '+');
+  if (!t.startsWith('+')) return nigerian;
+  const digits = t.replace(/\D/g, '');
+  if (digits.startsWith('234')) return nigerian;
+  return /^\+[\d\s().-]+$/.test(t) && /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+}
+
 const phone = (message: string) =>
   z.unknown().transform((v, ctx) => {
     const n = normaliseNigerianPhone(v);

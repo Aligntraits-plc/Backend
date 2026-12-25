@@ -6,6 +6,8 @@ import { fail, ok } from './communityRules';
 import { isAdmin, isSuperAdmin } from './roles';
 import { sendNotice, siteUrl } from './rolesMail';
 import { noteActivity, staffStudentIds } from './teamActivity';
+import { accountClosing } from './notifications/events';
+import { markSeen } from './notifications/store';
 
 /*
   Deleting an account (22 Dec 2026).
@@ -196,6 +198,7 @@ export async function requestDeletionService(me: Person, body: Record<string, un
     scheduledFor,
   );
   const when = whenText(scheduledFor);
+  accountClosing(me.id, when);
   await sendNotice({
     to: user.email,
     subject: `Your AlignTraits account will be deleted on ${scheduledFor.toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'long' })}`,
@@ -217,6 +220,7 @@ export async function cancelMyDeletionService(me: Person) {
   const row = await pendingFor(me.id);
   if (!row) return ok({ pending: null }, 'Your account is not set to be deleted.');
   await db.$executeRawUnsafe(`UPDATE "account_deletions" SET "status" = 'cancelled', "cancelledBy" = 'student', "cancelledAt" = $2 WHERE "id" = $1`, row.id, new Date());
+  void markSeen(me.id, 'closing');
   return ok({ pending: null }, 'Your account stays. Nothing was deleted.');
 }
 

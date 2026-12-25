@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { endOtherLogins } from '../loginCutoff';
 import { getUserByEmail, findAccountByEmail, updateUser } from '../../models/userModel';
 import {
   getEmailVerificationTokenByEmail,
@@ -131,6 +132,7 @@ const resetAdminPasswordService = async ({
   if (!updatedData) {
     throw new Error('Server error during password update');
   }
+  await endOtherLogins(user.id);
 
   return {
     ok: true,

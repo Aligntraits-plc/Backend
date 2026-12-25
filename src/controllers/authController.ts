@@ -1,3 +1,4 @@
+import { signedIn } from '../services/notifications/events';
 // src/controllers/authController.ts
 import { NextFunction, Request, Response } from 'express';
 import {
@@ -74,7 +75,8 @@ const getAdmindetails = async (
 
 const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const result = await loginService(req.body);
+    const result: any = await loginService(req.body);
+    if (result.ok) signedIn(result.data?.token, req);
     return res.status(result.status).json(result);
   } catch (error) {
     next(error);
@@ -108,7 +110,8 @@ const validateToken = async (
 // Sign up email code (8 Dec 2026).
 const verifyEmailCode = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const result = await verifyEmailCodeService(req.body || {});
+    const result: any = await verifyEmailCodeService(req.body || {});
+    if (result.ok) signedIn(result.data?.token, req);
     res.status(result.status).json(result);
   } catch (error) {
     next(error);

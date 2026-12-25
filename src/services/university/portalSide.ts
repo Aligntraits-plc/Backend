@@ -10,6 +10,8 @@
 */
 import crypto from 'crypto';
 import { db } from '../../config/db';
+import { CLOSING_DATE, recordCourseChange } from '../automation/courseChanges';
+import { applicationAnswered, applicationOpened } from '../notifications/events';
 import { fail, ok } from '../communityRules';
 import { reportForUser } from '../careerReport/careerReportService';
 import { createUniversityInvite, resendUniversityInvite } from '../inviteService';
@@ -229,8 +231,11 @@ export async function uniApplicantService(me: Me, id: string) {
   const { app, uni } = o;
   // Every time someone opens a profile it is recorded (AlignTraits watches this).
   await db.uniProfileView.create({ data: { id: crypto.randomUUID(), applicationId: app.id, universityId: uni!.id, viewerId: me.id } });
-  if (!app.firstOpenedAt) await db.uniApplication.update({ where: { id: app.id }, data: { firstOpenedAt: new Date() } });
   const course = await db.uniCourse.findUnique({ where: { id: app.uniCourseId }, select: { title: true } });
+  if (!app.firstOpenedAt) {
+    await db.uniApplication.update({ where: { id: app.id }, data: { firstOpenedAt: new Date() } });
+    if (app.status !== 'WITHDRAWN') applicationOpened(app, uni!.name, course?.title || 'a course');
+  }
   return ok({
     id: app.id,
     course: course?.title || 'Course',
@@ -272,6 +277,10 @@ export async function uniUpdateApplicantService(me: Me, id: string, body: Record
   }
   if (body?.notes !== undefined) data.notes = typeof body.notes === 'string' ? body.notes.slice(0, 2000) : '';
   const updated = Object.keys(data).length ? await db.uniApplication.update({ where: { id }, data }) : o.app;
+  if (data.status && data.status !== 'NEW') {
+    const course = await db.uniCourse.findUnique({ where: { id: o.app.uniCourseId }, select: { title: true } });
+    applicationAnswered(o.app, o.uni!.name, course?.title || 'a course', String(data.status));
+  }
   return ok({ id, status: updated.status, statusLabel: APP_STATUS_LABEL[updated.status], notes: updated.notes }, 'Saved');
 }
 
@@ -372,6 +381,8 @@ export async function uniSaveCourseService(me: Me, id: string | null, body: Reco
         ...(submit ? (live ? { pending: true, submittedAt: new Date() } : { status: 'IN_REVIEW', submittedAt: new Date(), reviewNote: null }) : {}),
       },
     });
+    // The closing date shows to students straight away, so those who saved the course hear about it.
+    if (old.status === 'LIVE' && old.courseId && (old.closesOn || '') !== (row.closesOn || '')) await recordCourseChange(old.courseId, [CLOSING_DATE], 'admin', { closesOn: old.closesOn ?? null });
   } else {
     if (submit) {
       const limit = await courseRoom(m.uni.id);

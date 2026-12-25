@@ -504,7 +504,7 @@ export const updateCourseAdmissionService = async ({
       },
     });
     // Students who saved or were suggested this course hear that it changed (22 Dec 2026).
-    await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin');
+    await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, updatedCourse as any), 'admin', existingCourse as any);
 
     if (userId) {
       const user = await db.user.findUnique({ where: { id: userId } });
@@ -940,7 +940,7 @@ export const updateBulkCourseAdmissionsService = async (
               120000,
               `Timeout updating course with ID "${admission.id}"`
             );
-            await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, { ...existingCourse, ...updateData } as any), 'admin');
+            await recordCourseChange(updatedCourse.id, changedFields(existingCourse as any, { ...existingCourse, ...updateData } as any), 'admin', existingCourse as any);
             return { id: updatedCourse.id, title: updatedCourse.title };
           } catch (error: any) {
             return {

@@ -266,7 +266,7 @@ export const updatePasswordService = async (
       ok: true,
       status: 200,
       message: 'successful',
-      data: updatedUser,
+      data: { id: updatedUser.id }, // never the account itself: it holds the password hash
     };
   } catch (e) {
     console.error('Error in updatePasswordService:', e);

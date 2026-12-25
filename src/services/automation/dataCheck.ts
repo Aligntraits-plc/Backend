@@ -752,7 +752,7 @@ async function apply(d: DraftRow) {
     return { noted: true };
   } else throw new Error('This draft cannot be applied.');
   await db.course.update({ where: { id: p.courseId }, data });
-  await recordCourseChange(p.courseId, [p.field], 'automate');
+  await recordCourseChange(p.courseId, [p.field], 'automate', course);
   const after: Record<string, unknown> = {};
   for (const k of Object.keys(data)) after[k] = data[k];
   return { before, after };
@@ -792,6 +792,7 @@ async function undo(d: DraftRow) {
   const data: any = {};
   for (const k of Object.keys(a.after || {})) data[k] = (a.before || {})[k] ?? null;
   await db.course.update({ where: { id: p.courseId }, data });
+  await recordCourseChange(p.courseId, [p.field], 'automate', course); // students who saved it see the old value is back
 }
 
 /* ----------------------------- for the admin page ----------------------------- */

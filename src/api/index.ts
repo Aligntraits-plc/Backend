@@ -33,6 +33,7 @@ import UniversityRoutes from '../routes/universityRoutes';
 import SiteSettingsRoutes from '../routes/siteSettingsRoutes';
 import AutomationRoutes from '../routes/automationRoutes';
 import AccountRoutes from '../routes/accountRoutes';
+import NotificationRoutes from '../routes/notificationRoutes';
 
 const router = express.Router();
 
@@ -76,6 +77,7 @@ router.use('/community', CommunityRoutes);
 // Referral partners, school insights, news, practice exams, ambassador flags (3 Dec 2026)
 // Finance: money in, money out and statements, super admins only (23 Dec 2026)
 router.use('/admin/finance', FinanceRoutes);
+router.use('/notifications', NotificationRoutes);
 router.use('/admin/system', SystemRoutes); // super admins only
 router.use('/', GrowthRoutes);
 router.use('/', UniversityRoutes);
