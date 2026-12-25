@@ -16,7 +16,8 @@ import { siteUrl } from './rolesMail';
 import { studentInsights } from './studentInsights';
 import { ARMS } from './studentSettingsService';
 import { NIGERIAN_STATES } from './formsService';
-import { scholarshipSoon } from './notifications/events';
+import { mailFor } from './notifications/backup';
+import { scholarshipKey, scholarshipSoon } from './notifications/events';
 
 type AnyUser = { id: string; role: string; firstname: string; lastname: string; email: string };
 
@@ -299,7 +300,7 @@ export async function runScholarshipReminders(now = new Date()) {
     const users = await db.user.findMany({ where: { id: { in: follows.map((f) => f.userId) } }, select: { id: true, email: true, firstname: true } });
     for (const u of users) {
       scholarshipSoon(u.id, { id: s.id, name: s.name, closesAt: s.closesAt as Date }, stage); // the bell in the app
-      const result = await sendMail({
+      const result = await mailFor({ userId: u.id, group: 'dates', key: scholarshipKey({ id: s.id, closesAt: s.closesAt as Date }, stage), by: s.closesAt })({
         recipients: [u.email],
         subject: stage === 'day' ? `Closes tomorrow: ${s.name}` : `Closes in a week: ${s.name}`,
         templateName: 'communityNotice',

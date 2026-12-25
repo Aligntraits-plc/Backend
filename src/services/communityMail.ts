@@ -1,14 +1,18 @@
 import { db } from '../config/db';
 import { sendMail } from './mailServices';
+import { mailFor, type Mail } from './notifications/backup';
 import { ensureCommunity } from './communityService';
 import { mapLinkFor } from './communityRules';
-import { eventCancelled, eventSoon } from './notifications/events';
+import { eventCancelled, eventKey, eventSoon } from './notifications/events';
 
 /*
   Community emails: event reminders (a day before and an hour before), event
   cancellations, and "the AlignTraits team replied" notices.
   All times are shown in West Africa Time (Lagos).
 */
+
+/** sendMail, or mailFor when the student may have the notification on their phone already. */
+type Deliver = (mail: Mail) => Promise<{ ok: boolean }>;
 
 const TZ = 'Africa/Lagos';
 const site = () => (process.env.WEBSITE_URL || 'https://aligntraits.com').replace(/\/+$/, '');
@@ -75,7 +79,8 @@ export async function sendReminderEmail(
   to: { email: string; firstname: string },
   e: EventForMail,
   stage: 'day' | 'hour',
-  now = new Date()
+  now = new Date(),
+  deliver: Deliver = sendMail as Deliver
 ) {
   const deadline = e.kind === 'DEADLINE';
   const exam = e.kind === 'EXAM';
@@ -105,7 +110,7 @@ export async function sendReminderEmail(
         ? ["Here's your reminder. Finish early so a slow network doesn't catch you at the last minute."]
         : ["Here's the reminder you asked for."];
 
-  return sendMail({
+  return deliver({
     recipients: [to.email],
     subject,
     templateName: 'communityNotice',
@@ -127,8 +132,8 @@ export async function sendReminderEmail(
   });
 }
 
-export async function sendCancelledEmail(to: { email: string; firstname: string }, e: EventForMail) {
-  return sendMail({
+export async function sendCancelledEmail(to: { email: string; firstname: string }, e: EventForMail, deliver: Deliver = sendMail as Deliver) {
+  return deliver({
     recipients: [to.email],
     subject: `Cancelled: ${e.title}`,
     templateName: 'communityNotice',
@@ -150,8 +155,8 @@ export async function sendCancelledEmail(to: { email: string; firstname: string 
   });
 }
 
-export async function sendTeamReplyEmail(to: { email: string; firstname: string }) {
-  return sendMail({
+export async function sendTeamReplyEmail(to: { email: string; firstname: string }, deliver: Deliver = sendMail as Deliver) {
+  return deliver({
     recipients: [to.email],
     subject: 'The AlignTraits team replied to you',
     templateName: 'communityNotice',
@@ -207,7 +212,7 @@ export async function runCommunityReminders(now = new Date()) {
       if (claimed.count !== 1) continue;
       eventSoon(r.userId, r.event, s.stage, now); // the bell in the app
       try {
-        await sendReminderEmail(r.user, r.event, s.stage, now);
+        await sendReminderEmail(r.user, r.event, s.stage, now, mailFor({ userId: r.userId, group: 'dates', key: eventKey(r.event, s.stage === 'hour' ? 'hour' : 'last'), by: r.event.startsAt }));
         sent += 1;
       } catch (error) {
         console.error('Community reminder email failed:', error);
@@ -228,7 +233,7 @@ export async function notifyEventCancelled(eventId: string) {
   for (const r of event.reminders) {
     eventCancelled(r.userId, event);
     try {
-      await sendCancelledEmail(r.user, event);
+      await sendCancelledEmail(r.user, event, mailFor({ userId: r.userId, group: 'dates', key: `event:${event.id}:cancelled`, by: event.startsAt }));
       sent += 1;
     } catch (error) {
       console.error('Community cancellation email failed:', error);

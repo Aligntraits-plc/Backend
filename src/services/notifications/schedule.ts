@@ -7,17 +7,20 @@ import { displayName } from '../communityRules';
 import { ensureCommunityTables } from '../communityTables';
 import { daysLeft } from '../planReminders';
 import { ensureRolesTables } from '../rolesTables';
+import { sendDueBackups } from './backup';
 import { eventKey, lagosDay, longDay } from './events';
-import { claimRun, ensureNotificationTables, KEEP_DAYS, notify, notifyEveryStudent, on, stamp, undoRun } from './store';
+import { ensurePhoneTables, practiceReminders, sweepPhones } from './phone';
+import { claimRun, KEEP_DAYS, notify, notifyEveryStudent, on, stamp, undoRun } from './store';
 
 /*
-  The timed notifications. One tick every 10 minutes does whatever is due, and each job is claimed
+  The timed notifications. One tick every 5 minutes does whatever is due, and each job is claimed
   in the database, so it happens once even if the server restarts at that moment.
 
     any time   saved courses that changed (at least 5 minutes ago, so a bulk upload is one notice)
     9 a.m.     national dates 7 days and 1 day ahead, plans that end, and on Mondays a shortlist
                with an empty tier
     6 p.m.     one summary of new channel posts
+    every 5    phone alerts that waited, practice reminders, and emails for alerts nobody opened
   Times are Lagos times. NOTIFICATIONS=off stops everything.
 */
 
@@ -133,6 +136,7 @@ export async function postNotices(now = new Date()) {
      JOIN "community_messages" p ON p."channelId" = m."channelId" AND p."userId" <> m."userId" AND p."deletedAt" IS NULL AND p."hidden" = false
        AND p."createdAt" > m."lastReadAt" AND p."createdAt" > $1::text::timestamp AND p."createdAt" <= $2::text::timestamp
      WHERE NOT EXISTS (SELECT 1 FROM "notification_settings" s WHERE s."userId" = m."userId" AND s."posts" = false)
+       AND NOT EXISTS (SELECT 1 FROM "channel_pauses" z WHERE z."userId" = m."userId" AND z."slug" = c."slug" AND z."until" > $2::text::timestamp)
      GROUP BY m."userId", c."slug", c."name"`,
     stamp(new Date(now.getTime() - DAY)),
     stamp(now),
@@ -242,6 +246,9 @@ async function firstUnseen(userId: string, courseId: string, first: string) {
 
 async function tidy(now: Date) {
   await db.$executeRawUnsafe(`DELETE FROM "notifications" WHERE "at" < $1::text::timestamp`, stamp(new Date(now.getTime() - KEEP_DAYS * DAY)));
+  await db.$executeRawUnsafe(`DELETE FROM "channel_pauses" WHERE "until" < $1::text::timestamp`, stamp(now));
+  await db.$executeRawUnsafe(`DELETE FROM "phone_days" WHERE "day" < $1`, lagosDay(new Date(now.getTime() - 3 * DAY)));
+  await db.$executeRawUnsafe(`DELETE FROM "phone_devices" WHERE "seenAt" < $1::text::timestamp`, stamp(new Date(now.getTime() - KEEP_DAYS * DAY)));
   await db.$executeRawUnsafe(`DELETE FROM "notification_runs" WHERE "at" < $1::text::timestamp`, stamp(new Date(now.getTime() - 90 * DAY)));
 }
 
@@ -251,7 +258,7 @@ export async function notificationTick(now = new Date()) {
   running = true;
   const safely = (what: string, job: Promise<unknown>) => job.catch((e) => console.error(`[notifications] ${what}:`, e));
   try {
-    await ensureNotificationTables();
+    await ensurePhoneTables();
     const day = lagosDay(now);
     const hour = hourOf(now);
     await safely('course changes', courseChangeNotices(now));
@@ -261,6 +268,10 @@ export async function notificationTick(now = new Date()) {
       if (isMonday(now)) await safely('shortlist', once(`shortlist:${day}`, now, () => shortlistNotices(now)));
     }
     if (hour >= 18 && hour < 21) await safely('posts', once(`posts:${day}`, now, () => postNotices(now)));
+    // After the jobs above, so everything found at 9 a.m. is one alert.
+    await safely('phones', sweepPhones(now));
+    await safely('practice', practiceReminders(now));
+    await safely('emails', sendDueBackups(now));
     await safely('tidy', once(`tidy:${day}`, now, () => tidy(now)));
   } finally {
     running = false;
@@ -269,8 +280,8 @@ export async function notificationTick(now = new Date()) {
 
 export function startNotifications() {
   if (!on()) return;
-  ensureNotificationTables().catch((e) => console.error('[notifications] tables:', e));
-  cron.schedule('*/10 * * * *', () => {
+  ensurePhoneTables().catch((e) => console.error('[notifications] tables:', e));
+  cron.schedule('*/5 * * * *', () => {
     notificationTick().catch((e) => console.error('[notifications]', e));
   });
 }

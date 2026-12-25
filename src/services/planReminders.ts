@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { db } from '../config/db';
 import { ensureFinanceTables } from './finance/paystackData';
 import { sendMail } from './mailServices';
+import { mailFor } from './notifications/backup';
 import { siteUrl } from './rolesMail';
 
 /*
@@ -84,7 +85,9 @@ export async function runPlanReminders(now = new Date(), gapMs = 600) {
       if (!claimed) continue;
       let good = false;
       try {
-        const r: any = await sendMail(parent ? forParent(to, u, ends, left) : forStudent(to, u, ends, left));
+        const r: any = parent
+          ? await sendMail(forParent(to, u, ends, left))
+          : await mailFor({ userId: u.id, group: 'account', key: `plan:${lagosDay(ends)}:${left <= 1 ? 'last' : 'week'}`, by: ends })(forStudent(to, u, ends, left));
         good = !!r?.ok;
       } catch (e) {
         console.error('Plan reminder failed:', e);

@@ -59,6 +59,8 @@ export async function endOtherLogins(userId: string, req?: Request) {
       String(cut.before),
       cut.keep === null ? null : String(cut.keep),
     );
+    // Those phones stop showing alerts too.
+    await db.$executeRawUnsafe(`DELETE FROM "phone_devices" WHERE "userId" = $1 AND "loginAt" IS DISTINCT FROM $2::text::int`, userId, cut.keep === null ? null : String(cut.keep)).catch(() => 0);
   } catch (e) {
     console.error('[sign out others] could not save', e);
   }

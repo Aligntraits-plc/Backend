@@ -4,6 +4,7 @@ import { ensureCommunity, presentEvent, presentTeamMessage } from './communitySe
 import { notifyEventCancelled, sendTeamReplyEmail } from './communityMail';
 import { photosFor } from './profilePhotoService';
 import { cleanBody, displayName, fail, initialsOf, isHttpUrl, ok } from './communityRules';
+import { mailFor } from './notifications/backup';
 import { eventMoved, teamReplied } from './notifications/events';
 
 /*
@@ -435,7 +436,7 @@ export async function adminInboxReplyService(admin: Admin, threadId: string, raw
   if (thread.studentReadAt < new Date(now.getTime() - 20 * 1000)) teamReplied(thread.userId); // not while the chat is open
   // Let the student know by email, unless they have the conversation open right now.
   if (thread.studentReadAt < new Date(now.getTime() - 2 * 60 * 1000)) {
-    sendTeamReplyEmail(thread.user).catch((e) => console.error('Could not email the team reply:', e));
+    sendTeamReplyEmail(thread.user, mailFor({ userId: thread.userId, group: 'messages', key: 'team' })).catch((e) => console.error('Could not email the team reply:', e));
   }
   return ok(presentTeamMessage(row), 'Reply sent', 201);
 }

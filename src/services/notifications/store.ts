@@ -6,16 +6,17 @@ import { fail, ok } from '../communityRules';
   The bell (approved design, 24 Dec 2026; built 25 Dec 2026).
 
   Every notification is tied to something real: a date, a course, a parent, a message or a payment.
-  Step 1 is the list inside the app. Phone alerts and "email only when missed" come in step 2, so
-  the emails sent today do not change here.
+  Everything shows in the app. The phone comes first (./phone.ts), and for students who get phone
+  alerts, email is the backup when one is missed (./backup.ts).
 
   - One row per thing. `key` says which thing: a second notice about it updates the row (chats,
     channel posts) or is ignored (dates, payments), so nothing stacks up.
-  - A student can turn a group off. Payments and security (group "account") are always on.
+  - A student can turn a group off for the phone, for email, or both. It still shows in the app.
+    Payments and security (group "account") are always on.
   - Rows are kept for 60 days. They go with the account when it is deleted (column "userId").
 
   Tables (made here when missing): notifications, notification_settings, notification_runs,
-  known_sign_ins.
+  known_sign_ins, channel_pauses. Phones and waiting emails have their own files.
 */
 
 export const GROUPS = ['dates', 'courses', 'family', 'messages', 'practice', 'account'] as const;
@@ -58,6 +59,19 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS "notification_settings" (
     "userId" TEXT NOT NULL, "off" TEXT NOT NULL DEFAULT ',', "posts" BOOLEAN NOT NULL DEFAULT true, "updatedAt" TIMESTAMP(3) NOT NULL,
     CONSTRAINT "notification_settings_pkey" PRIMARY KEY ("userId"))`,
+  // Step 2 (25 Dec 2026). "off" was the one switch per group of step 1: it now stands for the phone
+  // until the student changes something. Times are minutes after midnight in Lagos.
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "phoneOff" TEXT`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "emailOff" TEXT NOT NULL DEFAULT ',family,'`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "quiet" BOOLEAN NOT NULL DEFAULT true`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "quietFrom" INTEGER NOT NULL DEFAULT 1260`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "quietTo" INTEGER NOT NULL DEFAULT 420`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "practice" BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "practiceAt" INTEGER NOT NULL DEFAULT 1080`,
+  `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "practicedOn" TEXT`,
+  // What happened on the phone: NULL is waiting, then sent, off, capped or none.
+  `ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "phone" TEXT`,
+  `CREATE TABLE IF NOT EXISTS "channel_pauses" ("userId" TEXT NOT NULL, "slug" TEXT NOT NULL, "until" TIMESTAMP(3) NOT NULL, CONSTRAINT "channel_pauses_pkey" PRIMARY KEY ("userId", "slug"))`,
   // Jobs that must happen once (for example "dates for 3 January"), whatever restarts in between.
   `CREATE TABLE IF NOT EXISTS "notification_runs" ("run" TEXT NOT NULL, "at" TIMESTAMP(3) NOT NULL, CONSTRAINT "notification_runs_pkey" PRIMARY KEY ("run"))`,
   `CREATE TABLE IF NOT EXISTS "known_sign_ins" (
@@ -79,12 +93,16 @@ export function ensureNotificationTables(): Promise<void> {
 
 export const on = () => process.env.NOTIFICATIONS !== 'off';
 
-const COLUMNS = `"id", "userId", "kind", "grp", "title", "body", "link", "key", "at"`;
-const AGAIN = `DO UPDATE SET "kind" = EXCLUDED."kind", "title" = EXCLUDED."title", "body" = EXCLUDED."body", "link" = EXCLUDED."link", "at" = EXCLUDED."at", "readAt" = NULL, "hiddenAt" = NULL`;
+const COLUMNS = `"id", "userId", "kind", "grp", "title", "body", "link", "key", "at", "phone"`;
+const AGAIN = `DO UPDATE SET "kind" = EXCLUDED."kind", "title" = EXCLUDED."title", "body" = EXCLUDED."body", "link" = EXCLUDED."link", "at" = EXCLUDED."at", "readAt" = NULL, "hiddenAt" = NULL,
+  "phone" = CASE WHEN EXCLUDED."grp" = 'messages' AND "notifications"."readAt" IS NULL AND "notifications"."hiddenAt" IS NULL THEN "notifications"."phone" ELSE EXCLUDED."phone" END`; // one buzz per chat, until it is opened
 
-/** SQL that is true when this student has the group on. `u` is the column holding the account id. */
-const wants = (u: string, group: Group) =>
-  OPTIONAL_GROUPS.includes(group) ? `NOT EXISTS (SELECT 1 FROM "notification_settings" s WHERE s."userId" = ${u} AND s."off" LIKE '%,${group},%')` : 'TRUE';
+/** Shown in the app only, never on the phone. Receipts and school codes are here because they are emailed. */
+const bellOnly = (n: Notice) => ['posts', 'shortlist', 'school-code'].includes(n.kind) || (n.kind === 'payment' && n.group === 'account');
+
+let phoneSoon: (userId: string) => void = () => undefined;
+/** ./phone.ts asks to hear about each new notification. */
+export const onNewNotice = (fn: (userId: string) => void) => void (phoneSoon = fn);
 
 /** Adds one notification. Never throws and never holds up what caused it. */
 export async function notify(userId: string, n: Notice, now = new Date()): Promise<boolean> {
@@ -93,7 +111,7 @@ export async function notify(userId: string, n: Notice, now = new Date()): Promi
     await ensureNotificationTables();
     const added = await db.$executeRawUnsafe(
       `INSERT INTO "notifications" (${COLUMNS})
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::text::timestamp WHERE ${wants('$2', n.group)}
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::timestamp, $10)
        ON CONFLICT ("userId", "key") ${n.again ? AGAIN : 'DO NOTHING'}`,
       crypto.randomUUID(),
       userId,
@@ -104,7 +122,9 @@ export async function notify(userId: string, n: Notice, now = new Date()): Promi
       n.link ? JSON.stringify(n.link) : null,
       n.key.slice(0, 200),
       stamp(now),
+      bellOnly(n) ? 'none' : null,
     );
+    if (Number(added) > 0) phoneSoon(userId);
     return Number(added) > 0;
   } catch (e) {
     console.error('[notifications] could not add', n.kind, e);
@@ -118,8 +138,8 @@ export async function notifyEveryStudent(n: Notice, now = new Date()): Promise<n
   return Number(
     await db.$executeRawUnsafe(
       `INSERT INTO "notifications" (${COLUMNS})
-       SELECT gen_random_uuid()::text, u."id", $1, $2, $3, $4, $5, $6, $7::text::timestamp FROM "User" u
-       WHERE u."role"::text = 'USER' AND u."emailVerified" IS NOT NULL AND ${wants('u."id"', n.group)}
+       SELECT gen_random_uuid()::text, u."id", $1, $2, $3, $4, $5, $6, $7::text::timestamp, NULL FROM "User" u
+       WHERE u."role"::text = 'USER' AND u."emailVerified" IS NOT NULL
        ON CONFLICT ("userId", "key") DO NOTHING`,
       n.kind,
       n.group,
@@ -169,10 +189,26 @@ async function unreadOf(userId: string, now = new Date()) {
   return { unread: rows.reduce((a, r) => a + Number(r.n), 0), groups };
 }
 
-/** GET /notifications/count: the number on the bell. */
+/** GET /notifications/count: the number on the bell, and the channels paused for now. */
 export async function unreadCountService(me: Me) {
   await ensureNotificationTables();
-  return ok(await unreadOf(me.id));
+  const paused = (await db.$queryRawUnsafe(`SELECT "slug", to_char("until", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "until" FROM "channel_pauses" WHERE "userId" = $1 AND "until" > $2::text::timestamp`, me.id, stamp(new Date()))) as { slug: string; until: string }[];
+  return ok({ ...(await unreadOf(me.id)), paused: Object.fromEntries(paused.map((p) => [p.slug, p.until])) });
+}
+
+/** POST /notifications/pause { slug, on }: a channel stays out of the 6 p.m. summary for 8 hours. */
+export async function pauseChannelService(me: Me, body: Record<string, unknown>) {
+  const slug = typeof body?.slug === 'string' ? body.slug.slice(0, 80) : '';
+  if (!/^[\w-]+$/.test(slug)) return fail(400, 'Choose a channel.');
+  await ensureNotificationTables();
+  if (body.on === false) {
+    await db.$executeRawUnsafe(`DELETE FROM "channel_pauses" WHERE "userId" = $1 AND "slug" = $2`, me.id, slug);
+    return ok({ slug, until: null }, 'This channel is on again.');
+  }
+  const until = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  await db.$executeRawUnsafe(
+    `INSERT INTO "channel_pauses" ("userId", "slug", "until") VALUES ($1, $2, $3::text::timestamp) ON CONFLICT ("userId", "slug") DO UPDATE SET "until" = EXCLUDED."until"`, me.id, slug, stamp(until));
+  return ok({ slug, until: until.toISOString() }, 'Paused for 8 hours.');
 }
 
 /** GET /notifications?group=dates&before=<id>: newest first, 40 at a time. */
@@ -235,33 +271,64 @@ export async function removeNotificationService(me: Me, id: string) {
 
 /* ----------------------------- settings ----------------------------- */
 
-async function settingsOf(userId: string) {
-  const row = ((await db.$queryRawUnsafe(`SELECT "off", "posts" FROM "notification_settings" WHERE "userId" = $1`, userId)) as { off: string; posts: boolean }[])[0];
-  const off = (row?.off || '').split(',');
-  return { groups: Object.fromEntries(OPTIONAL_GROUPS.map((g) => [g, !off.includes(g)])) as Record<string, boolean>, posts: row?.posts !== false };
+export type Settings = { phone: Record<string, boolean>; email: Record<string, boolean>; posts: boolean; quiet: { on: boolean; from: number; to: number }; practice: { on: boolean; at: number } };
+
+export async function settingsOf(userId: string): Promise<Settings> {
+  const r = ((await db.$queryRawUnsafe(
+    `SELECT COALESCE("phoneOff", "off") AS "phoneOff", "emailOff", "posts", "quiet", "quietFrom", "quietTo", "practice", "practiceAt" FROM "notification_settings" WHERE "userId" = $1`, userId)) as any[])[0];
+  const groups = (off: string) => Object.fromEntries(OPTIONAL_GROUPS.map((g) => [g, !off.split(',').includes(g)])) as Record<string, boolean>;
+  return {
+    phone: groups(r?.phoneOff || ','),
+    email: groups(r?.emailOff ?? ',family,'),
+    posts: r?.posts !== false,
+    quiet: { on: r?.quiet !== false, from: Number(r?.quietFrom ?? 1260), to: Number(r?.quietTo ?? 420) },
+    practice: { on: r?.practice === true, at: Number(r?.practiceAt ?? 1080) },
+  };
 }
+
+// "groups" is what the first test version of the app reads and sends: its one switch per group.
+const present = (s: Settings) => ({ ...s, groups: s.phone });
 
 /** GET /notifications/settings */
 export async function notificationSettingsService(me: Me) {
   await ensureNotificationTables();
-  return ok(await settingsOf(me.id));
+  return ok(present(await settingsOf(me.id)));
 }
 
-/** PUT /notifications/settings { groups: { dates: false }, posts: true }: only what is sent changes. */
+/**
+ * PUT /notifications/settings: only what is sent changes.
+ * { phone: { dates: false }, email: { dates: true }, posts, quiet: { on, from, to }, practice: { on, at } }
+ */
 export async function saveNotificationSettingsService(me: Me, body: Record<string, any>) {
   await ensureNotificationTables();
   const now = await settingsOf(me.id);
-  const groups = body?.groups && typeof body.groups === 'object' ? body.groups : {};
-  if (groups.account === false) return fail(400, 'Payments and security notifications are always on, to protect your account.');
-  const off = OPTIONAL_GROUPS.filter((g) => (typeof groups[g] === 'boolean' ? !groups[g] : !now.groups[g]));
-  const posts = typeof body?.posts === 'boolean' ? body.posts : now.posts;
+  const part = (v: any) => (v && typeof v === 'object' ? v : {});
+  const phone = { ...part(body?.groups), ...part(body?.phone) };
+  const email = part(body?.email);
+  if (phone.account === false || email.account === false) return fail(400, 'Payments and security notifications are always on, to protect your account.');
+  const offOf = (sent: any, had: Record<string, boolean>) => `,${OPTIONAL_GROUPS.filter((g) => (typeof sent[g] === 'boolean' ? !sent[g] : !had[g])).map((g) => `${g},`).join('')}`;
+  const time = (v: unknown, had: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1440 ? (v as number) : had);
+  const yes = (v: unknown, had: boolean) => (typeof v === 'boolean' ? v : had);
+  const quiet = part(body?.quiet);
+  const practice = part(body?.practice);
+  const from = time(quiet.from, now.quiet.from);
+  const to = time(quiet.to, now.quiet.to);
+  if (from === to) return fail(400, 'Quiet time needs a different start and end.');
   await db.$executeRawUnsafe(
-    `INSERT INTO "notification_settings" ("userId", "off", "posts", "updatedAt") VALUES ($1, $2, $3, $4::text::timestamp)
-     ON CONFLICT ("userId") DO UPDATE SET "off" = EXCLUDED."off", "posts" = EXCLUDED."posts", "updatedAt" = EXCLUDED."updatedAt"`,
+    `INSERT INTO "notification_settings" ("userId", "phoneOff", "emailOff", "posts", "quiet", "quietFrom", "quietTo", "practice", "practiceAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6::text::int, $7::text::int, $8, $9::text::int, $10::text::timestamp)
+     ON CONFLICT ("userId") DO UPDATE SET "phoneOff" = EXCLUDED."phoneOff", "emailOff" = EXCLUDED."emailOff", "posts" = EXCLUDED."posts", "quiet" = EXCLUDED."quiet",
+       "quietFrom" = EXCLUDED."quietFrom", "quietTo" = EXCLUDED."quietTo", "practice" = EXCLUDED."practice", "practiceAt" = EXCLUDED."practiceAt", "updatedAt" = EXCLUDED."updatedAt"`,
     me.id,
-    `,${off.map((g) => `${g},`).join('')}`,
-    posts,
+    offOf(phone, now.phone),
+    offOf(email, now.email),
+    yes(body?.posts, now.posts),
+    yes(quiet.on, now.quiet.on),
+    String(from),
+    String(to),
+    yes(practice.on, now.practice.on),
+    String(time(practice.at, now.practice.at)),
     stamp(new Date()),
   );
-  return ok(await settingsOf(me.id), 'Saved');
+  return ok(present(await settingsOf(me.id)), 'Saved');
 }

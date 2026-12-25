@@ -2,7 +2,9 @@ import type { Request } from 'express';
 import jwt from 'jsonwebtoken';
 import { db } from '../../config/db';
 import { deviceOf } from '../teamActivity';
-import { ensureNotificationTables, notify, on, stamp } from './store';
+import { siteUrl } from '../rolesMail';
+import { mailFor } from './backup';
+import { ensureNotificationTables, notify, on, stamp, type Group } from './store';
 
 /*
   Notifications sent the moment something happens. The timed ones are in ./schedule.ts.
@@ -16,6 +18,26 @@ export const clock = (d: Date) =>
   new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true }).format(d).replace(/\s?AM$/i, ' a.m.').replace(/\s?PM$/i, ' p.m.');
 
 const quietly = (p: Promise<unknown>) => void p.catch((e) => console.error('[notifications]', e));
+
+/**
+ * An email for something that was never emailed before. Only for students who use the app: for them it
+ * is the backup. Website-only students keep the emails they already get.
+ */
+async function appEmail(userId: string, group: Group, key: string, m: { headline: string; line: string; page: string; button: string }) {
+  await ensureNotificationTables();
+  const rows = (await db.$queryRawUnsafe(
+    `SELECT u."email", u."firstname" FROM "User" u WHERE u."id" = $1 AND EXISTS (SELECT 1 FROM "known_sign_ins" k WHERE k."userId" = u."id" AND k."device" LIKE 'The AlignTraits app%')`, userId)) as { email: string; firstname: string }[];
+  if (!rows[0]?.email) return;
+  await mailFor({ userId, group, key })({
+    recipients: [rows[0].email],
+    subject: m.headline,
+    templateName: 'communityNotice',
+    templateInfo: {
+      label: 'AlignTraits', name: rows[0].firstname || 'there', headline: m.headline, lines: [m.line], details: [], ctaLabel: m.button, ctaUrl: `${siteUrl()}${m.page}`, secondaryLabel: '', secondaryUrl: '',
+      footer: 'You can choose which emails you get in the AlignTraits app, under Notifications in Profile and settings.',
+    },
+  });
+}
 
 /* ---------------- Dates ---------------- */
 
@@ -50,29 +72,39 @@ export function eventMoved(e: Ev) {
   );
 }
 
+export const scholarshipKey = (s: { id: string; closesAt: Date }, stage: 'week' | 'day') => `scholarship:${s.id}:${lagosDay(s.closesAt)}:${stage}`;
 export function scholarshipSoon(userId: string, s: { id: string; name: string; closesAt: Date }, stage: 'week' | 'day') {
   quietly(
     notify(userId, {
       kind: 'scholarship', group: 'dates', title: stage === 'day' ? 'A scholarship closes in a day' : 'A scholarship closes in a week',
-      body: `${s.name} closes on ${longDay(s.closesAt)}. Apply only on the official page.`, link: { to: 'financing' }, key: `scholarship:${s.id}:${lagosDay(s.closesAt)}:${stage}`,
+      body: `${s.name} closes on ${longDay(s.closesAt)}. Apply only on the official page.`, link: { to: 'financing' }, key: scholarshipKey(s, stage),
     }),
   );
 }
 
 /* ---------------- Courses ---------------- */
 
-export function applicationOpened(a: { id: string; userId: string }, university: string, course: string) {
-  quietly(notify(a.userId, { kind: 'application', group: 'courses', title: 'Your application was opened', body: `${university} opened your application for ${course}.`, link: { to: 'applications' }, key: `apply:${a.id}:opened` }));
-}
-export function applicationAnswered(a: { id: string; userId: string }, university: string, course: string, status: string) {
-  quietly(notify(a.userId, { kind: 'application', group: 'courses', title: 'A university answered you', body: `${university} updated your application for ${course}. See what it says.`, link: { to: 'applications' }, key: `apply:${a.id}:${status}` }));
-}
+const aboutApplication = async (userId: string, key: string, title: string, body: string) => {
+  if (await notify(userId, { kind: 'application', group: 'courses', title, body, link: { to: 'applications' }, key })) await appEmail(userId, 'courses', key, { headline: title, line: body, page: '/dashboard', button: 'See my applications' });
+};
+export const applicationOpened = (a: { id: string; userId: string }, university: string, course: string) =>
+  quietly(aboutApplication(a.userId, `apply:${a.id}:opened`, 'Your application was opened', `${university} opened your application for ${course}.`));
+export const applicationAnswered = (a: { id: string; userId: string }, university: string, course: string, status: string) =>
+  quietly(aboutApplication(a.userId, `apply:${a.id}:${status}`, 'A university answered you', `${university} updated your application for ${course}. See what it says.`));
 
 /* ---------------- Family ---------------- */
 
 /** Once for each link the student shares. We cannot know who opened it, so we do not say. */
 export function reportOpened(userId: string, linkMadeAt: number) {
-  quietly(notify(userId, { kind: 'report-opened', group: 'family', title: 'Your shared report was opened', body: 'Someone opened the link you shared.', link: { to: 'share' }, key: `report:${linkMadeAt}` }));
+  quietly(
+    (async () => {
+      const key = `report:${linkMadeAt}`;
+      const title = 'Your shared report was opened';
+      const body = 'Someone opened the link you shared.';
+      // Email is off for this group unless the student turns it on.
+      if (await notify(userId, { kind: 'report-opened', group: 'family', title, body, link: { to: 'share' }, key })) await appEmail(userId, 'family', key, { headline: title, line: body, page: '/dashboard', button: 'Open AlignTraits' });
+    })(),
+  );
 }
 
 /* ---------------- Messages ---------------- */
