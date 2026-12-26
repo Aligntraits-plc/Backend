@@ -781,6 +781,17 @@ export async function listEventsService(user: AnyUser, query: { from?: unknown; 
     take: 300,
     include: eventInclude(user.id),
   });
+  // "What is next" (a start and no end was asked for): a window that is already open, such as a
+  // registration, is still news while it is open. Only the one that closes first, so that open
+  // windows never push the coming dates out (26 Dec 2026).
+  if (parseDate(query.from) && !parseDate(query.to)) {
+    const open = await db.communityEvent.findFirst({
+      where: { startsAt: { lt: from }, endsAt: { gt: from }, status: 'SCHEDULED' },
+      orderBy: { endsAt: 'asc' },
+      include: eventInclude(user.id),
+    });
+    if (open) rows.unshift(open);
+  }
   return ok({ events: rows.map(presentEvent), serverTime: new Date() });
 }
 

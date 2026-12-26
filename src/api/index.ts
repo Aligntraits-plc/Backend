@@ -31,6 +31,7 @@ import FinanceRoutes from '../routes/financeRoutes';
 import SystemRoutes from '../routes/systemRoutes';
 import UniversityRoutes from '../routes/universityRoutes';
 import SiteSettingsRoutes from '../routes/siteSettingsRoutes';
+import AppReleaseRoutes from '../routes/appReleaseRoutes';
 import AutomationRoutes from '../routes/automationRoutes';
 import AccountRoutes from '../routes/accountRoutes';
 import NotificationRoutes from '../routes/notificationRoutes';
@@ -84,6 +85,7 @@ router.use('/', UniversityRoutes);
 router.use('/', RolesRoutes);
 // Website switches: Finances on or off (20 Dec 2026)
 router.use('/', SiteSettingsRoutes);
+router.use('/', AppReleaseRoutes); // the Android app on the website (26 Dec 2026)
 router.use('/', AutomationRoutes);
 router.use('/', AccountRoutes);
 

@@ -390,6 +390,10 @@ const RULES: Rule[] = [
   { m: 'PATCH', path: '/scholarships/admin/:id', area: 'Content', say: ({ body }) => `updated the scholarship ${q(body?.name) || q(body?.title) || ''}`.trim(), link: () => '/admin/scholarships' },
   // Website
   { m: 'PUT', path: '/admin/site-settings', area: 'Website', say: () => 'changed the website sections', link: () => '/admin/website' },
+  { m: 'POST', path: '/admin/app/upload', area: 'Website', say: () => 'sent a new app file to be checked', link: () => '/admin/website?tab=app' },
+  { m: 'POST', path: '/admin/app/:id/live', area: 'Website', say: ({ body }) => `put a new version of the app live${body?.mustUpdate === true ? ', which students must install' : ''}`, link: () => '/admin/website?tab=app' },
+  { m: 'DELETE', path: '/admin/app/:id', area: 'Website', say: () => 'removed an app file that was waiting', link: () => '/admin/website?tab=app' },
+  { m: 'PUT', path: '/admin/app/offer', area: 'Website', say: ({ body }) => (body?.on === false ? 'stopped offering the app on the website' : 'offered the app on the website'), link: () => '/admin/website?tab=app' },
   // Team (invitations and role changes also note themselves with names)
   { m: 'POST', path: '/staff/invites', area: 'Team', say: ({ body }) => `invited ${q(body?.email) || 'someone'}${body?.role ? ` as ${roleLabel(String(body.role)).toLowerCase()}` : ''}`, link: () => '/admin/team' },
   { m: 'POST', path: '/staff/invites/:id/resend', area: 'Team', say: () => 'sent an invitation again', link: () => '/admin/team' },

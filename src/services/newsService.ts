@@ -12,7 +12,9 @@ import { isAdmin } from './roles';
       is common and one wrong headline would hurt trust.
     - Students see the summary on AlignTraits and can open the full story on the source's
       site. We never copy the article; the source's teaser (excerpt) is shown to admins only.
-    - The Community carousel shows up to 3 published items from the last 30 days.
+    - The Community carousel shows up to 3 published items, the latest approved first: stories
+      from the last 30 days, and anything approved in the last 14 days even when the story itself
+      is older (26 Dec 2026: an approved story could stay hidden because of its own date).
 
   Tech sources carry a lot that has nothing to do with students, so their headlines are only
   kept when they mention schools, students, skills, jobs or careers.
@@ -22,6 +24,7 @@ type AnyUser = { id: string; role: string; firstname?: string };
 
 export const NEWS_TOPICS = ['education', 'careers', 'tech'] as const;
 const FRESH_DAYS = 30;
+const JUST_APPROVED_DAYS = 14;
 const DAY = 24 * 60 * 60 * 1000;
 const RELEVANT = /(school|student|universit|polytechnic|college|exam|jamb|waec|neco|utme|admission|scholarship|educat|teacher|learn|skill|career|job|intern|graduate|youth|talent|edtech|training|nysc)/i;
 
@@ -211,14 +214,14 @@ const presentItem = (n: { id: string; title: string; sourceName: string; url: st
   date: n.publishedAt ?? n.approvedAt,
 });
 
-/** For the Community carousel: up to 3 published items from the last 30 days, newest first. */
+/** For the Community carousel: up to 3 published items, the latest approved first. */
 export async function latestNewsService() {
   await ensureGrowthTables();
   await seedNews();
   const since = new Date(Date.now() - FRESH_DAYS * DAY);
   const rows = await db.newsItem.findMany({
-    where: { status: 'published', OR: [{ publishedAt: { gte: since } }, { publishedAt: null, approvedAt: { gte: since } }] },
-    orderBy: [{ publishedAt: 'desc' }, { approvedAt: 'desc' }],
+    where: { status: 'published', OR: [{ publishedAt: { gte: since } }, { publishedAt: null, approvedAt: { gte: since } }, { approvedAt: { gte: new Date(Date.now() - JUST_APPROVED_DAYS * DAY) } }] },
+    orderBy: [{ approvedAt: 'desc' }, { publishedAt: 'desc' }],
     take: 3,
   });
   return ok(rows.map(presentItem));
