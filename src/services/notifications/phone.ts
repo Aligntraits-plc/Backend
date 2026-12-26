@@ -87,6 +87,38 @@ const devicesOf = async (userId: string, now: Date) =>
     String(Math.floor(now.getTime() / 1000) - 30 * 24 * 3600),
   )) as Device[];
 
+let testWait = 8000;
+export const setTestWait = (ms: number) => void (testWait = ms); // for tests
+const tested = new Map<string, number>();
+/**
+ * POST /notifications/test: "Send me a test alert". Firebase checks it first, so the student hears at
+ * once when something is wrong. The alert itself comes a few seconds later: time to close the app.
+ */
+export async function testAlertService(me: { id: string }, now = new Date()) {
+  if (!on() || !firebaseReady()) return { ...fail(503, 'Alerts are not switched on at AlignTraits yet. Please try again later.'), code: 'ALERTS_OFF' };
+  if (now.getTime() - (tested.get(me.id) ?? 0) < 15 * 1000) return fail(429, 'One is on its way. Wait a few seconds before you try again.');
+  await ensurePhoneTables();
+  const devices = await devicesOf(me.id, now);
+  if (!devices.length) return { ...fail(409, 'This phone is not connected for alerts yet. Close the app, open it again and try once more.'), code: 'NO_PHONE' };
+  const alert: Alert = { title: 'Alerts are working', body: 'This is the test you asked for.', tag: 'test', channel: 'messages', data: { to: 'bell', title: 'Alerts are working' } };
+  const good: Device[] = [];
+  let gone = 0;
+  for (const d of devices) {
+    const r = await sendToPhone(d.fid, alert, true);
+    if (r === 'sent') good.push(d);
+    else if (r === 'gone') {
+      gone += 1;
+      await db.$executeRawUnsafe(`DELETE FROM "phone_devices" WHERE "fid" = $1`, d.fid);
+    }
+  }
+  if (!good.length && gone) return { ...fail(409, 'This phone is not connected for alerts yet. Close the app, open it again and try once more.'), code: 'NO_PHONE' };
+  if (!good.length) return { ...fail(502, 'Google did not accept the alert. Please try again in a minute.'), code: 'GOOGLE' };
+  tested.set(me.id, now.getTime());
+  if (tested.size > 5000) tested.clear();
+  setTimeout(() => void deliver(good, alert).catch((e) => console.error('[phone alerts] test:', e)), testWait).unref?.();
+  return ok({ seconds: Math.round(testWait / 1000) }, 'On its way. Close the app now to see it arrive.');
+}
+
 /** Can this student get an alert about this group now or in the morning? */
 export async function phoneReaches(userId: string, group: Group, s: Settings, now = new Date()) {
   if (!on() || !firebaseReady()) return false;

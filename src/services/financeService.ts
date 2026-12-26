@@ -287,7 +287,8 @@ export async function adminSaveScholarshipService(id: string | null, body: Recor
   return ok(adminRow(row, 0), 'Scholarship added', 201);
 }
 
-/* ---------- Reminder emails: 7 days and 1 day before a confirmed closing date ---------- */
+/* ---------- Reminders 7 days and 1 day before a confirmed closing date. Since 26 Dec 2026 only the
+   day before is emailed: the week before is on the phone and in the bell. ---------- */
 export async function runScholarshipReminders(now = new Date()) {
   await ensureSettingsTables();
   const soon = await db.scholarship.findMany({ where: { active: true, closesAt: { gt: now, lte: new Date(now.getTime() + 7 * DAY) } } });
@@ -300,14 +301,14 @@ export async function runScholarshipReminders(now = new Date()) {
     const users = await db.user.findMany({ where: { id: { in: follows.map((f) => f.userId) } }, select: { id: true, email: true, firstname: true } });
     for (const u of users) {
       scholarshipSoon(u.id, { id: s.id, name: s.name, closesAt: s.closesAt as Date }, stage); // the bell in the app
-      const result = await mailFor({ userId: u.id, group: 'dates', key: scholarshipKey({ id: s.id, closesAt: s.closesAt as Date }, stage), by: s.closesAt })({
+      const result = stage === 'week' ? { ok: true } : await mailFor({ userId: u.id, group: 'dates', key: scholarshipKey({ id: s.id, closesAt: s.closesAt as Date }, stage), by: s.closesAt })({
         recipients: [u.email],
-        subject: stage === 'day' ? `Closes tomorrow: ${s.name}` : `Closes in a week: ${s.name}`,
+        subject: `Closes tomorrow: ${s.name}`,
         templateName: 'communityNotice',
         templateInfo: {
           label: 'Scholarship reminder',
           name: u.firstname || 'there',
-          headline: stage === 'day' ? `${s.name} closes tomorrow` : `${s.name} closes in a week`,
+          headline: `${s.name} closes tomorrow`,
           lines: ["Here's the reminder you asked for. Apply only on the official page. A real scholarship never asks you to pay to apply."],
           details: [
             { label: 'Closes', value: shortDate(s.closesAt as Date) },

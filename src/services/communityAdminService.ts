@@ -1,10 +1,9 @@
 import { clearFlag, getFlags } from './automation/allyTeam';
 import { db } from '../config/db';
 import { ensureCommunity, presentEvent, presentTeamMessage } from './communityService';
-import { notifyEventCancelled, sendTeamReplyEmail } from './communityMail';
+import { notifyEventCancelled } from './communityMail';
 import { photosFor } from './profilePhotoService';
 import { cleanBody, displayName, fail, initialsOf, isHttpUrl, ok } from './communityRules';
-import { mailFor } from './notifications/backup';
 import { eventMoved, teamReplied } from './notifications/events';
 
 /*
@@ -434,9 +433,7 @@ export async function adminInboxReplyService(admin: Admin, threadId: string, raw
   await db.communityTeamThread.update({ where: { id: threadId }, data: { lastMessageAt: now, staffReadAt: now } });
   await clearFlag(threadId).catch(() => undefined); // a person answered: no longer waiting for the team
   if (thread.studentReadAt < new Date(now.getTime() - 20 * 1000)) teamReplied(thread.userId); // not while the chat is open
-  // Let the student know by email, unless they have the conversation open right now.
-  if (thread.studentReadAt < new Date(now.getTime() - 2 * 60 * 1000)) {
-    sendTeamReplyEmail(thread.user, mailFor({ userId: thread.userId, group: 'messages', key: 'team' })).catch((e) => console.error('Could not email the team reply:', e));
-  }
+  // No email for messages since 26 Dec 2026: the phone and the bell say it, and the email for
+  // students who have been away lists unread messages (notifications/nudges.ts).
   return ok(presentTeamMessage(row), 'Reply sent', 201);
 }

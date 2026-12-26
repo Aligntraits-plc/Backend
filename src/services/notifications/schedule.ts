@@ -9,6 +9,7 @@ import { daysLeft } from '../planReminders';
 import { ensureRolesTables } from '../rolesTables';
 import { sendDueBackups } from './backup';
 import { eventKey, lagosDay, longDay } from './events';
+import { nudgeRun, nudgeStudents } from './nudges';
 import { ensurePhoneTables, practiceReminders, sweepPhones } from './phone';
 import { claimRun, KEEP_DAYS, notify, notifyEveryStudent, on, stamp, undoRun } from './store';
 
@@ -19,6 +20,7 @@ import { claimRun, KEEP_DAYS, notify, notifyEveryStudent, on, stamp, undoRun } f
     any time   saved courses that changed (at least 5 minutes ago, so a bulk upload is one notice)
     9 a.m.     national dates 7 days and 1 day ahead, plans that end, and on Mondays a shortlist
                with an empty tier
+    5 p.m.     a nudge to practise for students who have been away (./nudges.ts)
     6 p.m.     one summary of new channel posts
     every 5    phone alerts that waited, practice reminders, and emails for alerts nobody opened
   Times are Lagos times. NOTIFICATIONS=off stops everything.
@@ -267,6 +269,7 @@ export async function notificationTick(now = new Date()) {
       await safely('plans', once(`plans:${day}`, now, () => planNotices(now)));
       if (isMonday(now)) await safely('shortlist', once(`shortlist:${day}`, now, () => shortlistNotices(now)));
     }
+    if (hour >= 17 && hour < 21) await safely('nudges', once(nudgeRun(now), now, () => nudgeStudents(now)));
     if (hour >= 18 && hour < 21) await safely('posts', once(`posts:${day}`, now, () => postNotices(now)));
     // After the jobs above, so everything found at 9 a.m. is one alert.
     await safely('phones', sweepPhones(now));

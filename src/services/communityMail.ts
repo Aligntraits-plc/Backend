@@ -155,26 +155,6 @@ export async function sendCancelledEmail(to: { email: string; firstname: string 
   });
 }
 
-export async function sendTeamReplyEmail(to: { email: string; firstname: string }, deliver: Deliver = sendMail as Deliver) {
-  return deliver({
-    recipients: [to.email],
-    subject: 'The AlignTraits team replied to you',
-    templateName: 'communityNotice',
-    templateInfo: {
-      label: 'AlignTraits Community',
-      name: to.firstname || 'there',
-      headline: 'You have a reply from the AlignTraits team',
-      lines: ['Open Community to read it and reply.'],
-      details: [],
-      ctaLabel: 'Read the reply',
-      ctaUrl: `${site()}/dashboard/community/team`,
-      secondaryLabel: '',
-      secondaryUrl: '',
-      footer: 'You are getting this email because you messaged the AlignTraits team on aligntraits.com.',
-    },
-  });
-}
-
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /*
@@ -211,6 +191,9 @@ export async function runCommunityReminders(now = new Date()) {
       });
       if (claimed.count !== 1) continue;
       eventSoon(r.userId, r.event, s.stage, now); // the bell in the app
+      // One email for each date (26 Dec 2026): the day before. The hour before is emailed only when the
+      // reminder was set too late for the first one. The phone still gets both.
+      if (s.stage === 'hour' && r.dayEmailAt) continue;
       try {
         await sendReminderEmail(r.user, r.event, s.stage, now, mailFor({ userId: r.userId, group: 'dates', key: eventKey(r.event, s.stage === 'hour' ? 'hour' : 'last'), by: r.event.startsAt }));
         sent += 1;

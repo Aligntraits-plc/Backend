@@ -13,6 +13,8 @@ import { fail, ok } from '../communityRules';
     channel posts) or is ignored (dates, payments), so nothing stacks up.
   - A student can turn a group off for the phone, for email, or both. It still shows in the app.
     Payments and security (group "account") are always on.
+  - 26 Dec 2026: saved courses are always on, with no switch. Messages and an opened report are never
+    emailed. So only dates and practice still have an email choice.
   - Rows are kept for 60 days. They go with the account when it is deleted (column "userId").
 
   Tables (made here when missing): notifications, notification_settings, notification_runs,
@@ -32,6 +34,7 @@ export type Link =
   | { to: 'course-change'; courseId: string; since: string }
   | { to: 'channel'; slug: string }
   | { to: 'chat'; id: string }
+  | { to: 'practice' }
   | { to: 'financing' | 'my-courses' | 'applications' | 'share' | 'billing' | 'security' | 'team' | 'classmates' | 'community' };
 
 export type Notice = {
@@ -277,9 +280,10 @@ export async function settingsOf(userId: string): Promise<Settings> {
   const r = ((await db.$queryRawUnsafe(
     `SELECT COALESCE("phoneOff", "off") AS "phoneOff", "emailOff", "posts", "quiet", "quietFrom", "quietTo", "practice", "practiceAt" FROM "notification_settings" WHERE "userId" = $1`, userId)) as any[])[0];
   const groups = (off: string) => Object.fromEntries(OPTIONAL_GROUPS.map((g) => [g, !off.split(',').includes(g)])) as Record<string, boolean>;
+  const always = { courses: true }; // even for someone who had turned it off before 26 Dec 2026
   return {
-    phone: groups(r?.phoneOff || ','),
-    email: groups(r?.emailOff ?? ',family,'),
+    phone: { ...groups(r?.phoneOff || ','), ...always },
+    email: { ...groups(r?.emailOff ?? ',family,'), ...always, messages: false, family: false },
     posts: r?.posts !== false,
     quiet: { on: r?.quiet !== false, from: Number(r?.quietFrom ?? 1260), to: Number(r?.quietTo ?? 420) },
     practice: { on: r?.practice === true, at: Number(r?.practiceAt ?? 1080) },

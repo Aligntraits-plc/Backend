@@ -69,8 +69,8 @@ async function accessToken(key: Key): Promise<string | null> {
 
 export type Alert = { title: string; body: string; data: Record<string, string>; tag: string; channel: 'dates' | 'courses' | 'messages' | 'account' };
 
-/** sent, gone (the app was removed from that phone), or later (try again). */
-export async function sendToPhone(fid: string, a: Alert): Promise<'sent' | 'gone' | 'later'> {
+/** sent, gone (the app was removed from that phone), or later (try again). `check`: Firebase only looks, nothing is shown. */
+export async function sendToPhone(fid: string, a: Alert, check = false): Promise<'sent' | 'gone' | 'later'> {
   const key = readKey();
   if (!key) return 'later';
   try {
@@ -80,6 +80,7 @@ export async function sendToPhone(fid: string, a: Alert): Promise<'sent' | 'gone
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        ...(check ? { validate_only: true } : {}),
         message: {
           fid,
           notification: { title: a.title, body: a.body },

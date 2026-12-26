@@ -84,27 +84,20 @@ export function scholarshipSoon(userId: string, s: { id: string; name: string; c
 
 /* ---------------- Courses ---------------- */
 
-const aboutApplication = async (userId: string, key: string, title: string, body: string) => {
-  if (await notify(userId, { kind: 'application', group: 'courses', title, body, link: { to: 'applications' }, key })) await appEmail(userId, 'courses', key, { headline: title, line: body, page: '/dashboard', button: 'See my applications' });
+/** Only the university's answer is emailed: missing an offer could cost the student a place. */
+const aboutApplication = async (userId: string, key: string, title: string, body: string, email = false) => {
+  if ((await notify(userId, { kind: 'application', group: 'courses', title, body, link: { to: 'applications' }, key })) && email) await appEmail(userId, 'courses', key, { headline: title, line: body, page: '/dashboard', button: 'See my applications' });
 };
 export const applicationOpened = (a: { id: string; userId: string }, university: string, course: string) =>
   quietly(aboutApplication(a.userId, `apply:${a.id}:opened`, 'Your application was opened', `${university} opened your application for ${course}.`));
 export const applicationAnswered = (a: { id: string; userId: string }, university: string, course: string, status: string) =>
-  quietly(aboutApplication(a.userId, `apply:${a.id}:${status}`, 'A university answered you', `${university} updated your application for ${course}. See what it says.`));
+  quietly(aboutApplication(a.userId, `apply:${a.id}:${status}`, 'A university answered you', `${university} updated your application for ${course}. See what it says.`, true));
 
 /* ---------------- Family ---------------- */
 
 /** Once for each link the student shares. We cannot know who opened it, so we do not say. */
 export function reportOpened(userId: string, linkMadeAt: number) {
-  quietly(
-    (async () => {
-      const key = `report:${linkMadeAt}`;
-      const title = 'Your shared report was opened';
-      const body = 'Someone opened the link you shared.';
-      // Email is off for this group unless the student turns it on.
-      if (await notify(userId, { kind: 'report-opened', group: 'family', title, body, link: { to: 'share' }, key })) await appEmail(userId, 'family', key, { headline: title, line: body, page: '/dashboard', button: 'Open AlignTraits' });
-    })(),
-  );
+  quietly(notify(userId, { kind: 'report-opened', group: 'family', title: 'Your shared report was opened', body: 'Someone opened the link you shared.', link: { to: 'share' }, key: `report:${linkMadeAt}` }));
 }
 
 /* ---------------- Messages ---------------- */

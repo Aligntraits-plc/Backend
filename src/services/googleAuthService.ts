@@ -84,6 +84,12 @@ const googleAuthCallbackService = async (user: any) => {
   }
 };
 
+// Sign in with Google in the app (26 Dec 2026). The app makes a secret, keeps it, and sends only its
+// fingerprint (the challenge). The one time code is tied to that fingerprint, so a code caught on the
+// way by another app on the phone is useless without the secret.
+const GOOGLE_APP_PREFIX = 'google-app:';
+export const isChallenge = (v: string) => /^[A-Za-z0-9_-]{43}$/.test(v);
+
 // After Google sign in, the browser is sent back to the site with a one time
 // code instead of the login token. The site swaps the code for the token with
 // a POST request. The code works once, for 60 seconds, so even if the address
@@ -142,7 +148,34 @@ const exchangeGoogleLoginCodeService = async (code: unknown) => {
   return { ok: true, status: 200, message: 'Signed in', data: { token } };
 };
 
+const createGoogleAppCode = async (userId: string, challenge: string) => {
+  await db.emailVerificationToken.deleteMany({ where: { email: { startsWith: GOOGLE_APP_PREFIX }, expiresAt: { lt: new Date() } } });
+  const code = crypto.randomBytes(32).toString('hex');
+  await db.emailVerificationToken.create({
+    data: { email: `${GOOGLE_APP_PREFIX}${challenge}:${userId}`, otp: sha256(code), expiresAt: new Date(Date.now() + 60 * 1000) },
+  });
+  return code;
+};
+
+const exchangeGoogleAppCodeService = async (code: unknown, verifier: unknown) => {
+  const refused = { ok: false, status: 400, message: 'That took too long. Please continue with Google again.' };
+  if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code) || typeof verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)) return refused;
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const record = await db.emailVerificationToken.findFirst({
+    where: { otp: sha256(code), email: { startsWith: `${GOOGLE_APP_PREFIX}${challenge}:` }, expiresAt: { gt: new Date() } },
+  });
+  if (!record) return refused;
+  // Single use: delete it before issuing the token.
+  if ((await db.emailVerificationToken.deleteMany({ where: { id: record.id } })).count !== 1) return refused;
+  const userId = record.email.slice(GOOGLE_APP_PREFIX.length + challenge.length + 1);
+  const token = jwt.sign({ userId }, process.env.JWT_SECRET as string, { expiresIn: '30d' });
+  await updateUser(userId, { lastLoginAt: new Date() });
+  return { ok: true, status: 200, message: 'Signed in', data: { token } };
+};
+
 export {
+  createGoogleAppCode,
+  exchangeGoogleAppCodeService,
   googleAuthCallbackService,
   createGoogleLoginCode,
   exchangeGoogleLoginCodeService,
